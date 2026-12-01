@@ -61,9 +61,22 @@ def create_side_by_side_comparison(orig_img, cam_img):
 
         canvas = Image.new("RGB", (total_w, total_h), (255, 255, 255))
         draw = ImageDraw.Draw(canvas)
-        try:
-            font = ImageFont.truetype(r"C:\Windows\Fonts\arialbd.ttf", 15)
-        except Exception:
+        # Ưu tiên font Unicode đóng gói sẵn trong repo -> font Linux -> font Windows
+        font = None
+        font_candidates = [
+            str(Path(__file__).resolve().parent / "fonts" / "DejaVuSans-Bold.ttf"),
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            r"C:\Windows\Fonts\arialbd.ttf",
+        ]
+        for font_path in font_candidates:
+            if os.path.exists(font_path):
+                try:
+                    font = ImageFont.truetype(font_path, 15)
+                    break
+                except Exception:
+                    continue
+        if font is None:
             font = ImageFont.load_default()
 
         # Nhãn văn bản tối giản, không icon, không ô vuông nền

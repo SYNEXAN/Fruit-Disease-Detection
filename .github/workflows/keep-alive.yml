@@ -1,0 +1,43 @@
+name: Render Anti-Sleep KeepAlive
+
+on:
+  schedule:
+    # Chạy mỗi 5 phút từ 00:00 đến 14:55 UTC (= 07:00 đến 21:55 giờ Việt Nam, UTC+7)
+    # - Tần suất 5 phút giúp bù độ trễ cron của GitHub Actions (luôn dưới mốc ngủ 15 phút của Render)
+    # - Ban đêm (sau 22:10 VN) tự nghỉ để Render ngủ đông, giải phóng sạch RAM & tiết kiệm quota 750h/tháng
+    - cron: '*/5 0-14 * * *'
+  workflow_dispatch: # Cho phép kích hoạt thủ công từ tab Actions trên GitHub
+
+jobs:
+  ping-render:
+    name: Ping Fruit Disease Detection on Render
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send Keep-Alive GET Request (with Cold-Start Retry)
+        env:
+          BASE_URL: ${{ vars.RENDER_URL || 'https://fruit-disease-detection-1-v5c9.onrender.com' }}
+        run: |
+          TARGET_URL="${BASE_URL%/}/robots.txt"
+          echo "🌐 Gửi tín hiệu Keep-Alive (GET) tới: $TARGET_URL"
+
+          HTTP_STATUS=$(curl -s -o /tmp/ping_body.txt -w "%{http_code}" --connect-timeout 20 --max-time 90 "$TARGET_URL" || echo "000")
+          echo "Lần 1 - HTTP Status Code: $HTTP_STATUS"
+
+          # Nếu server vừa ngủ đông (cold-start trả về 502/503/000), chờ 20s rồi gọi lại để xác nhận đã thức
+          if [ "$HTTP_STATUS" -ne 200 ]; then
+            echo "⏳ Container đang khởi động (Cold-Start), chờ 20s để xác nhận lại..."
+            sleep 20
+            HTTP_STATUS=$(curl -s -o /tmp/ping_body.txt -w "%{http_code}" --connect-timeout 20 --max-time 90 "$TARGET_URL" || echo "000")
+            echo "Lần 2 - HTTP Status Code: $HTTP_STATUS"
+          fi
+
+          echo "Response Body:"
+          cat /tmp/ping_body.txt || true
+          echo ""
+
+          if [ "$HTTP_STATUS" -eq 200 ]; then
+            echo "✅ Server Render đang hoạt động bình thường và đã được giữ ấm!"
+          else
+            echo "⚠️ Server phản hồi mã $HTTP_STATUS (Request GET đã gửi tín hiệu đánh thức container Render)."
+          fi

@@ -821,6 +821,46 @@ with gr.Blocks(title="Hệ thống nhận diện và chẩn đoán bệnh cây �
 | 15 | Lựu | `pomegranate_Healthy` | Lựu khỏe mạnh | ⚪ An toàn |
             """, elem_id="handbook-content")
 
+def _start_anti_sleep_thread():
+    """
+    Tầng 2 Anti-Sleep (chỉ chạy trên Render khi có biến RENDER_EXTERNAL_URL):
+    Tự động gửi GET /robots.txt (26 bytes) mỗi 8 phút trong khung giờ 06:50 - 22:00 (UTC+7).
+    - Không đi qua hàng đợi suy luận Gradio (0% ảnh hưởng inference & giao diện).
+    - Sau 22:00 giờ VN tự ngừng để Render ngủ đông và xả sạch RAM mỗi đêm.
+    """
+    import threading
+    import time
+    import urllib.request
+    from datetime import datetime, timezone, timedelta
+
+    base_url = (os.environ.get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if not base_url:
+        return
+
+    vn_tz = timezone(timedelta(hours=7))
+
+    def _loop():
+        time.sleep(60)
+        while True:
+            try:
+                now_vn = datetime.now(vn_tz)
+                hm = (now_vn.hour, now_vn.minute)
+                if (6, 50) <= hm < (22, 0):
+                    ping_url = f"{base_url}/robots.txt"
+                    req = urllib.request.Request(
+                        ping_url,
+                        headers={"User-Agent": "Render-KeepAlive-Internal/1.0"}
+                    )
+                    with urllib.request.urlopen(req, timeout=15) as resp:
+                        if resp.status == 200:
+                            print(f"[Anti-Sleep] Internal ping OK at {now_vn.strftime('%H:%M')} VN (HTTP 200)", flush=True)
+            except Exception as _e:
+                print(f"[Anti-Sleep] Ping notice: {_e}", flush=True)
+            time.sleep(480)
+
+    threading.Thread(target=_loop, daemon=True, name="AntiSleepKeepAliveThread").start()
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
     print(f"[App] Pre-warming model and memory...", flush=True)
@@ -837,6 +877,7 @@ if __name__ == "__main__":
     except Exception as _e:
         print(f"[App] Warmup notice: {_e}", flush=True)
 
+    _start_anti_sleep_thread()
     print(f"[App] Starting Gradio web server on 0.0.0.0:{port}...", flush=True)
     demo.queue(default_concurrency_limit=1, max_size=4).launch(
         server_name="0.0.0.0",

@@ -837,9 +837,9 @@ with gr.Blocks(title="Hệ thống nhận diện và chẩn đoán bệnh cây �
 def _start_anti_sleep_thread():
     """
     Tầng 2 Anti-Sleep (chỉ chạy trên Render khi có biến RENDER_EXTERNAL_URL):
-    Tự động gửi GET /robots.txt (26 bytes) mỗi 8 phút trong khung giờ 06:50 - 22:00 (UTC+7).
+    Tự động gửi GET /robots.txt (26 bytes) mỗi 8 phút trong khung giờ 06:00 - 23:00 (UTC+7).
     - Không đi qua hàng đợi suy luận Gradio (0% ảnh hưởng inference & giao diện).
-    - Sau 22:00 giờ VN tự ngừng để Render ngủ đông và xả sạch RAM mỗi đêm.
+    - Sau 23:00 (11h tối) giờ VN tự ngừng để Render ngủ đông và xả sạch RAM mỗi đêm.
     """
     import threading
     import time
@@ -858,7 +858,7 @@ def _start_anti_sleep_thread():
             try:
                 now_vn = datetime.now(vn_tz)
                 hm = (now_vn.hour, now_vn.minute)
-                if (6, 50) <= hm < (22, 0):
+                if (6, 0) <= hm < (23, 0):
                     ping_url = f"{base_url}/robots.txt"
                     req = urllib.request.Request(
                         ping_url,

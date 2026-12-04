@@ -283,8 +283,8 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
 """
     stage1_md = "\n\n".join([
         _render_card("Kết Quả Dự Đoán:", stage1_pred_body),
-        _render_card("Tác Nhân Gây Bệnh:", "*Đang tổng hợp thông tin tác nhân gây bệnh...*"),
-        _render_card("Đề xuất xử lý:", "*Đang xây dựng khuyến nghị xử lý và bảo quản...*"),
+        _render_card("Tác Nhân Gây Bệnh:", "- *Đang tổng hợp thông tin tác nhân gây bệnh...*"),
+        _render_card("Đề xuất xử lý:", "- *Đang xây dựng khuyến nghị xử lý và bảo quản...*"),
     ])
     yield comparison_img, stage1_md, cached_orig
 
@@ -300,6 +300,14 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
         pathogen_analysis_text = gemini_result.get("pathogen_analysis", "").strip()
         advice_text = gemini_result.get("advice", "").strip()
 
+        # Gộp phần tác nhân gây bệnh thành đúng 1 đoạn có 1 dấu chấm tròn xanh lá ở đầu
+        pathogen_single_para = " ".join(
+            line.lstrip("-•* ").strip()
+            for line in pathogen_analysis_text.splitlines()
+            if line.strip()
+        )
+        pathogen_card_body = f"- {pathogen_single_para}" if pathogen_single_para else "- Không có tác nhân gây hại."
+
         pred_body = f"""
 - **Tình trạng**: **{best.get('vn_name')}**
 - **Độ tin cậy**: <span class="conf-highlight">{best.get('percentage', 'N/A')}</span>
@@ -307,7 +315,7 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
 """
         final_diagnosis_md = "\n\n".join([
             _render_card("Kết Quả Dự Đoán:", pred_body),
-            _render_card("Tác Nhân Gây Bệnh:", pathogen_analysis_text),
+            _render_card("Tác Nhân Gây Bệnh:", pathogen_card_body),
             _render_card("Đề xuất xử lý:", advice_text),
         ])
         yield comparison_img, final_diagnosis_md, cached_orig
@@ -767,6 +775,8 @@ footer, .gradio-container footer, [data-testid="footer"] {
 #detect-left-col {
     min-width: 0 !important;
     overflow: hidden !important;
+    gap: 12px !important;
+    row-gap: 12px !important;
 }
 #detect-right-col {
     min-width: 0 !important;
@@ -791,7 +801,7 @@ footer, .gradio-container footer, [data-testid="footer"] {
     background: #ffffff !important;
     border: 1.5px solid #059669 !important;
     border-radius: 12px !important;
-    margin-bottom: 12px !important;
+    margin-bottom: 8px !important;
     overflow: hidden !important;
     box-shadow: 0 2px 8px rgba(5, 150, 105, 0.07) !important;
 }
@@ -803,15 +813,15 @@ footer, .gradio-container footer, [data-testid="footer"] {
     background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
     color: #ffffff !important;
     font-weight: 700 !important;
-    font-size: 0.96rem !important;
-    padding: 5px 16px 6px 14px !important;
+    font-size: 0.90rem !important;
+    padding: 4px 14px 5px 12px !important;
     border-radius: 0 0 12px 0 !important;
     line-height: 1.3 !important;
     letter-spacing: 0.2px !important;
 }
 .result-card-body {
-    padding: 10px 16px 12px 16px !important;
-    font-size: 0.94rem !important;
+    padding: 3px 3px 3px !important;
+    font-size: 0.86rem !important;
     color: #1e293b !important;
 }
 .result-card-body ul {
@@ -819,15 +829,17 @@ footer, .gradio-container footer, [data-testid="footer"] {
     padding-left: 18px !important;
 }
 .result-card-body li {
-    margin-bottom: 4px !important;
-    line-height: 1.48 !important;
+    margin-bottom: 3px !important;
+    font-size: 0.86rem !important;
+    line-height: 1.42 !important;
 }
 .result-card-body li::marker {
     color: #059669 !important;
 }
 .result-card-body p {
-    margin: 2px 0 4px 0 !important;
-    line-height: 1.48 !important;
+    margin: 2px 0 3px 0 !important;
+    font-size: 0.86rem !important;
+    line-height: 1.42 !important;
 }
 .conf-highlight {
     color: #dc2626 !important;
@@ -853,11 +865,15 @@ footer, .gradio-container footer, [data-testid="footer"] {
         max-width: 100% !important;
     }
     .result-card {
-        margin-bottom: 10px !important;
+        margin-bottom: 8px !important;
     }
     .result-card-body {
-        padding: 8px 12px 10px 12px !important;
-        font-size: 0.9rem !important;
+        padding: 3px 3px 3px !important;
+        font-size: 0.84rem !important;
+    }
+    .result-card-body li,
+    .result-card-body p {
+        font-size: 0.84rem !important;
     }
 }
 """

@@ -231,19 +231,34 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
     gradcam_img = result.get("gradcam_image")
     comparison_img = create_side_by_side_comparison(cached_orig, gradcam_img)
 
+    def _render_card(title: str, body_md: str, extra_class: str = "") -> str:
+        cls = f"result-card {extra_class}".strip()
+        return (
+            f'<div class="{cls}">\n'
+            f'<div class="result-card-header">{title}</div>\n'
+            f'<div class="result-card-body">\n\n'
+            f'{body_md.strip()}\n\n'
+            f'</div>\n'
+            f'</div>'
+        )
+
     # Kiểm tra nếu độ tin cậy chưa đạt ngưỡng yêu cầu
     confidence_val = best.get("confidence", 0.0)
     if confidence_val < conf_threshold:
         threshold_pct = int(round(conf_threshold * 100)) if conf_threshold <= 1.0 else int(conf_threshold)
-        warning_md = f"""
-### Chưa Đủ Độ Tin Cậy Để Kết Luận ({best.get('percentage', 'N/A')} < {threshold_pct}%):
+        warning_body = f"""
 - **Tình trạng nhận diện**: **Chưa xác định rõ loại bệnh**
 
 **Khuyến nghị**:
 - Hình ảnh có thể bị mờ, thiếu sáng, góc chụp quá xa hoặc triệu chứng chưa rõ ràng.
 - Vui lòng chụp hoặc tải lại ảnh cận cảnh, lấy nét trực tiếp vào vết bệnh để hệ thống chẩn đoán chính xác.
 """
-        yield comparison_img, warning_md.strip(), cached_orig
+        warning_md = _render_card(
+            f"Chưa Đủ Độ Tin Cậy ({best.get('percentage', 'N/A')} < {threshold_pct}%):",
+            warning_body,
+            extra_class="result-card-warning"
+        )
+        yield comparison_img, warning_md, cached_orig
         cleanup_temp_memory()
         return
 
@@ -260,15 +275,18 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
     initial_pathogen_md = f"- **Nhóm tác nhân**: {loai_tac_nhan}\n- **Tác nhân chính**: {tac_nhan_str}{ghi_chu_md}"
 
     # ⚡ YIELD GIAI ĐOẠN 1: Hiển thị ngay ảnh đối chứng (gốc song song Grad-CAM) và kết quả dự đoán sau ~0.5s
-    stage1_md = f"""
-### Kết Quả Dự Đoán:
+    stage1_pred_body = f"""
 - **Tình trạng**: **{best.get('vn_name')}**
-- **Độ tin cậy**: **{best.get('percentage', 'N/A')}**
+- **Độ tin cậy**: <span class="conf-highlight">{best.get('percentage', 'N/A')}</span>
 
----
 *Đang hoàn tất phân tích chi tiết...*
 """
-    yield comparison_img, stage1_md.strip(), cached_orig
+    stage1_md = "\n\n".join([
+        _render_card("Kết Quả Dự Đoán:", stage1_pred_body),
+        _render_card("Tác Nhân Gây Bệnh:", "*Đang tổng hợp thông tin tác nhân gây bệnh...*"),
+        _render_card("Đề xuất xử lý:", "*Đang xây dựng khuyến nghị xử lý và bảo quản...*"),
+    ])
+    yield comparison_img, stage1_md, cached_orig
 
     # ⚡ GIAI ĐOẠN 2: Gọi Bác sĩ Nông sản (Gemini) để hoàn tất trọn vẹn cả 3 chức năng
     try:
@@ -282,43 +300,34 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
         pathogen_analysis_text = gemini_result.get("pathogen_analysis", "").strip()
         advice_text = gemini_result.get("advice", "").strip()
 
-        final_diagnosis_md = f"""
-### Kết Quả Dự Đoán:
+        pred_body = f"""
 - **Tình trạng**: **{best.get('vn_name')}**
-- **Độ tin cậy**: **{best.get('percentage', 'N/A')}**
+- **Độ tin cậy**: <span class="conf-highlight">{best.get('percentage', 'N/A')}</span>
 - **Giải thích kết quả**: {explanation_text}
-
----
-
-#### Tác Nhân Gây Bệnh:
-{pathogen_analysis_text}
-
----
-
-#### Đề xuất xử lý:
-{advice_text}
 """
-        yield comparison_img, final_diagnosis_md.strip(), cached_orig
+        final_diagnosis_md = "\n\n".join([
+            _render_card("Kết Quả Dự Đoán:", pred_body),
+            _render_card("Tác Nhân Gây Bệnh:", pathogen_analysis_text),
+            _render_card("Đề xuất xử lý:", advice_text),
+        ])
+        yield comparison_img, final_diagnosis_md, cached_orig
 
     except Exception as e:
         print(f"[App] Lỗi phân tích Gemini: {e}")
-        fallback_md = f"""
-### Kết Quả Dự Đoán:
+        fallback_pred_body = f"""
 - **Tình trạng**: **{best.get('vn_name')}**
-- **Độ tin cậy**: **{best.get('percentage', 'N/A')}**
-
----
-
-#### Tác Nhân Gây Bệnh:
-{initial_pathogen_md}
-
----
-
-#### Đề xuất xử lý:
+- **Độ tin cậy**: <span class="conf-highlight">{best.get('percentage', 'N/A')}</span>
+"""
+        fallback_advice_body = f"""
 - **Phân loại**: {info.get('severity', 'Cảnh báo')}
 - **Xử lý**: {info.get('treatment', 'Theo dõi sát diễn biến vết bệnh và kiểm tra bảo quản.')}
 """
-        yield comparison_img, fallback_md.strip(), cached_orig
+        fallback_md = "\n\n".join([
+            _render_card("Kết Quả Dự Đoán:", fallback_pred_body),
+            _render_card("Tác Nhân Gây Bệnh:", initial_pathogen_md),
+            _render_card("Đề xuất xử lý:", fallback_advice_body),
+        ])
+        yield comparison_img, fallback_md, cached_orig
     finally:
         del gradcam_img, comparison_img, result
         cleanup_temp_memory()
@@ -747,20 +756,109 @@ footer, .gradio-container footer, [data-testid="footer"] {
     margin: 0 !important;
     overflow: hidden !important;
 }
-/* Giới hạn kích thước khung ảnh và nút phân tích trên màn hình lớn */
+/* Bố cục 2 cột trên Desktop (Trái: Tải ảnh + Nút + Ảnh mẫu | Phải: 3 khung kết quả xanh lá) */
+#detect-main-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: flex-start !important;
+    gap: 18px !important;
+    width: 100% !important;
+}
+#detect-left-col {
+    min-width: 0 !important;
+    overflow: hidden !important;
+}
+#detect-right-col {
+    min-width: 0 !important;
+}
 #image-input-box,
 #tab_detect [data-testid="image"] {
-    max-width: 680px !important;
-    margin-left: auto !important;
-    margin-right: auto !important;
+    max-width: 100% !important;
     width: 100% !important;
 }
 #btn-predict-action {
-    max-width: 680px !important;
-    margin-left: auto !important;
-    margin-right: auto !important;
+    max-width: 100% !important;
     display: block !important;
     width: 100% !important;
+    margin-top: 2px !important;
+}
+/* 3 khung kết quả viền xanh lá tách biệt */
+.diagnosis-container {
+    width: 100% !important;
+    padding: 0 !important;
+}
+.result-card {
+    background: #ffffff !important;
+    border: 1.5px solid #059669 !important;
+    border-radius: 12px !important;
+    margin-bottom: 12px !important;
+    overflow: hidden !important;
+    box-shadow: 0 2px 8px rgba(5, 150, 105, 0.07) !important;
+}
+.result-card:last-child {
+    margin-bottom: 0 !important;
+}
+.result-card-header {
+    display: inline-block !important;
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    font-size: 0.96rem !important;
+    padding: 5px 16px 6px 14px !important;
+    border-radius: 0 0 12px 0 !important;
+    line-height: 1.3 !important;
+    letter-spacing: 0.2px !important;
+}
+.result-card-body {
+    padding: 10px 16px 12px 16px !important;
+    font-size: 0.94rem !important;
+    color: #1e293b !important;
+}
+.result-card-body ul {
+    margin: 2px 0 2px 0 !important;
+    padding-left: 18px !important;
+}
+.result-card-body li {
+    margin-bottom: 4px !important;
+    line-height: 1.48 !important;
+}
+.result-card-body li::marker {
+    color: #059669 !important;
+}
+.result-card-body p {
+    margin: 2px 0 4px 0 !important;
+    line-height: 1.48 !important;
+}
+.conf-highlight {
+    color: #dc2626 !important;
+    font-weight: 700 !important;
+}
+.result-card-warning {
+    border-color: #d97706 !important;
+    box-shadow: 0 2px 8px rgba(217, 119, 6, 0.08) !important;
+}
+.result-card-warning .result-card-header {
+    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
+}
+/* Responsive: Trên điện thoại / tablet dọc tự động đẩy về 1 cột dọc */
+@media (max-width: 900px) {
+    #detect-main-row {
+        flex-direction: column !important;
+        gap: 12px !important;
+    }
+    #detect-left-col,
+    #detect-right-col {
+        width: 100% !important;
+        flex: 1 1 100% !important;
+        max-width: 100% !important;
+    }
+    .result-card {
+        margin-bottom: 10px !important;
+    }
+    .result-card-body {
+        padding: 8px 12px 10px 12px !important;
+        font-size: 0.9rem !important;
+    }
 }
 """
 
@@ -774,34 +872,56 @@ with gr.Blocks(title="Hệ thống nhận diện và chẩn đoán bệnh cây �
 
     # Main Tabs
     with gr.Tabs(overflow_behavior="wrap"):
-        # Tab 1: Image & Camera Diagnosis (Bố cục 1 cột chuẩn ứng dụng)
+        # Tab 1: Image & Camera Diagnosis (2 cột trên Desktop, 1 cột dọc trên Mobile)
         with gr.TabItem("Nhận diện", id="tab_detect"):
             orig_state = gr.State(value=None)
-            img_input = gr.Image(
-                sources=["upload", "webcam", "clipboard"],
-                type="filepath",
-                show_label=False,
-                height=380,
-                buttons=["download", "share", "fullscreen"],
-                placeholder="# Kéo thả ảnh vào đây\n- hoặc -\nBấm để tải ảnh lên",
-                elem_id="image-input-box"
-            )
-            btn_predict = gr.Button("Phân Tích & Chẩn Đoán", variant="primary", size="lg", elem_id="btn-predict-action")
+            with gr.Row(equal_height=False, elem_id="detect-main-row"):
+                # CỘT TRÁI: Khung ảnh, nút Phân tích, danh sách Ảnh mẫu
+                with gr.Column(scale=11, min_width=0, elem_id="detect-left-col"):
+                    img_input = gr.Image(
+                        sources=["upload", "webcam", "clipboard"],
+                        type="filepath",
+                        show_label=False,
+                        height=380,
+                        buttons=["download", "share", "fullscreen"],
+                        placeholder="# Kéo thả ảnh vào đây\n- hoặc -\nBấm để tải ảnh lên",
+                        elem_id="image-input-box"
+                    )
+                    btn_predict = gr.Button("Phân Tích & Chẩn Đoán", variant="primary", size="lg", elem_id="btn-predict-action")
 
-            if SAMPLE_IMAGES:
-                gr.Markdown("### Ảnh mẫu", elem_classes=["sample-header"])
-                gr.Examples(
-                    examples=SAMPLE_IMAGES,
-                    inputs=img_input,
-                    label="",
-                    elem_id="sample-images-dataset",
-                    examples_per_page=100
-                )
+                    if SAMPLE_IMAGES:
+                        gr.Markdown("### Ảnh mẫu", elem_classes=["sample-header"])
+                        gr.Examples(
+                            examples=SAMPLE_IMAGES,
+                            inputs=img_input,
+                            label="",
+                            elem_id="sample-images-dataset",
+                            examples_per_page=100
+                        )
 
-            diagnosis_output = gr.Markdown(
-                "*Tải ảnh lên hoặc chụp camera rồi bấm 'Phân Tích & Chẩn Đoán' để xem kết quả.*",
-                elem_classes=["diagnosis-container"]
-            )
+                # CỘT PHẢI: 3 khung kết quả viền xanh lá tách biệt
+                with gr.Column(scale=10, min_width=0, elem_id="detect-right-col"):
+                    diagnosis_output = gr.Markdown(
+                        '<div class="result-card">\n'
+                        '<div class="result-card-header">Kết Quả Dự Đoán:</div>\n'
+                        '<div class="result-card-body">\n\n'
+                        "*Tải ảnh lên hoặc chụp camera rồi bấm **'Phân Tích & Chẩn Đoán'** để xem kết quả.*\n\n"
+                        '</div>\n'
+                        '</div>\n\n'
+                        '<div class="result-card">\n'
+                        '<div class="result-card-header">Tác Nhân Gây Bệnh:</div>\n'
+                        '<div class="result-card-body">\n\n'
+                        "*Thông tin tác nhân gây bệnh sẽ hiển thị sau khi phân tích.*\n\n"
+                        '</div>\n'
+                        '</div>\n\n'
+                        '<div class="result-card">\n'
+                        '<div class="result-card-header">Đề xuất xử lý:</div>\n'
+                        '<div class="result-card-body">\n\n'
+                        "*Khuyến nghị kiểm tra, xử lý và bảo quản sẽ hiển thị sau khi phân tích.*\n\n"
+                        '</div>\n'
+                        '</div>',
+                        elem_classes=["diagnosis-container"]
+                    )
 
             btn_predict.click(
                 fn=run_diagnosis,

@@ -476,28 +476,31 @@ Quan sát thật kỹ bề mặt vỏ quả (màu sắc vết bệnh, hình dạ
   + Khi fruit_type là "mango", BẮT BUỘC chọn 1 trong 7 nhãn và đối chiếu kỹ các cặp dễ nhầm:
     * mango_Anthracnose (Bệnh thán thư xoài): đốm đen/nâu sẫm hình tròn hoặc mảng bất định, bề mặt phẳng hoặc hơi lõm mịn, KHÔNG nứt hình sao, KHÔNG sần sùi nổi cục.
     * mango_Bacterial_Canker (Bệnh loét vi khuẩn xoài): vết loét góc cạnh hoặc nứt toác hình sao, mép sần sùi nổi gờ cứng, thường kèm vệt dịch/nhựa đen rỉ ra.
-    * mango_Stem_End_Rot (Bệnh thối đầu cuống quả xoài): vùng thối nâu sẫm/tím đen tập trung bắt đầu từ đầu cuống lan dần xuống thân quả.
+    * mango_Stem_End_Rot (Bệnh thối đầu cuống quả xoài): CHỈ chọn khi vùng thối nâu sẫm/tím đen LOANG RỘNG từ đầu cuống xuống phần vai/thân quả kèm dấu hiệu mềm nhũn. KHÔNG chọn nếu chỉ có chấm nhựa hoặc mắt cuống khô tự nhiên rất nhỏ ở chân cuống.
     * mango_Scab (Bệnh vảy nấm ghẻ xoài): mảng sẹo khô màu nâu xám/xám nhạt sần sùi lồi lên như da cóc hoặc lớp bần cứng.
     * mango_Powdery_Mildew (Bệnh phấn trắng xoài): lớp bột phấn màu trắng/trắng xám mịn phủ trên vỏ quả.
     * mango_Sooty_Mould (Bệnh bồ hóng muội đen xoài): lớp màng muội đen mịn như than/nhung bám phủ trên bề mặt vỏ (không ăn lõm thối thịt quả).
-    * mango_Healthy (Xoài khỏe mạnh): vỏ lành lặn, không có vết bệnh nấm/vi khuẩn/thối rõ rệt.
+    * mango_Healthy (Xoài khỏe mạnh): vỏ lành lặn, căng bóng, không có vết bệnh nấm/vi khuẩn/thối rõ rệt (bao gồm cả quả xoài chín chỉ có vết nhựa/mắt cuống khô tự nhiên rất nhỏ ngay chân cuống).
 
   + Khi fruit_type là "orange", BẮT BUỘC chọn 1 trong 3 nhãn và phân biệt rõ:
     * orange_Citrus_Canker (Bệnh loét vi khuẩn trên cam): các nốt sẹo nổi gồ thô ráp màu nâu xám, kích thước rõ, tâm nứt và thường có quầng vàng sáng (halo) bao quanh.
-    * orange_Citrus_Melanose (Bệnh đốm sẹo gôm đen Melanose): rất nhiều chấm/đốm nhỏ li ti màu nâu đen sần nhám rải rác hoặc chảy thành vệt nước mắt trên vỏ, KHÔNG có quầng vàng lớn.
-    * orange_Healthy (Cam khỏe mạnh): vỏ căng sáng, không có nốt loét hay đốm gôm đen.
+    * orange_Citrus_Melanose (Bệnh đốm sẹo gôm đen Melanose): rất nhiều chấm sẹo nâu đen NỔI GỜ NHÁM như giấy nhám, thường gom thành mảng hoặc chảy thành vệt nước mắt dọc theo dòng nước mưa, KHÔNG có quầng vàng lớn. KHÔNG nhầm với túi tinh dầu/lỗ khí khổng tự nhiên trên vỏ cam xanh.
+    * orange_Healthy (Cam khỏe mạnh): vỏ lành lặn, không có nốt loét hay sẹo gôm đen nổi nhám (bao gồm cả cam vỏ xanh hoặc vàng có các chấm túi tinh dầu/lỗ khí khổng tự nhiên phẳng mịn, phân bố đều trên vỏ).
 
   + Khi fruit_type là "pomegranate", BẮT BUỘC chọn 1 trong 5 nhãn và phân biệt rõ:
-    * pomegranate_Cercospora (Bệnh đốm mắt chim Cercospora): nhiều đốm tròn nhỏ màu nâu sẫm/đen có viền rõ nét rải rác trên vỏ, vỏ quả không nứt toác.
-    * pomegranate_Anthracnose (Bệnh thán thư quả lựu): đốm tròn nâu sẫm kích thước trung bình đến lớn, hơi lõm, dễ liên kết thành mảng thâm nâu.
-    * pomegranate_Alternaria (Bệnh đốm thối đen Alternaria): mảng thối đen/nâu đen lớn lan rộng trên vỏ hoặc tập trung từ vùng đài hoa.
-    * pomegranate_Bacterial_Blight (Bệnh cháy vi khuẩn trên lựu): vết đốm đen góc cạnh sũng nước, đặc trưng thường đi kèm vết nứt toác vỏ quả.
-    * pomegranate_Healthy (Lựu khỏe mạnh): vỏ láng mịn, không đốm bệnh hay nứt thối.
+    * pomegranate_Cercospora (Bệnh đốm mắt chim Cercospora): các chấm tròn nhỏ rời rạc rải rác trên vỏ, viền nâu sẫm tâm xám nhạt (mắt chim), KHÔNG sũng nước, KHÔNG lõm sâu và KHÔNG nứt toác.
+    * pomegranate_Anthracnose (Bệnh thán thư quả lựu): đốm tròn/bầu dục màu nâu sẫm kích thước vừa đến lớn, hơi lõm, có vòng đồng tâm hoặc liên kết thành mảng thâm nâu trên thân/vùng đài quả.
+    * pomegranate_Alternaria (Bệnh đốm thối đen Alternaria): mảng thối đen/nâu đen lớn ăn sâu vào khoang hạt bên trong (thường kèm dấu hiệu thối rữa nặng hoặc đen toàn bộ vùng đài/ruột).
+    * pomegranate_Bacterial_Blight (Bệnh cháy vi khuẩn trên lựu): đốm đen góc cạnh có quầng sũng nước (kể cả giai đoạn sớm khi vỏ chưa nứt) HOẶC vết nứt vỏ đi kèm mô đen hoại tử sũng nước xung quanh mép nứt. TUYỆT ĐỐI KHÔNG chọn cho quả lựu chín nứt vỏ tự nhiên mà mép nứt sạch, không có vết đen thối.
+    * pomegranate_Healthy (Lựu khỏe mạnh): vỏ lành lặn, không có đốm nấm/vi khuẩn hay mô thối đen (bao gồm cả quả lựu chín nứt vỏ tự nhiên do chín già/sốc nước mà mép vỏ sạch, hạt lựu bên trong đỏ tươi nguyên vẹn, không có vết đen hoại tử xung quanh).
 
   + Ngay cả khi vết bệnh mờ hoặc chưa điển hình hoàn toàn, vẫn BẮT BUỘC chọn nhãn bệnh phù hợp/gần nhất thuộc đúng loại quả đó và phản ánh mức độ chắc chắn vào confidence.
 
 2. ĐỘ TỰ TIN (confidence):
-Tự đánh giá xác suất tự tin thực tế trong khoảng 0.50 đến tối đa 0.99 (không vượt quá 0.99).
+Tự đánh giá xác suất tự tin thực tế theo phân bậc rõ ràng (KHÔNG mặc định trả 0.95 cho mọi ảnh, tối đa 0.99):
+- 0.90 đến 0.98: triệu chứng rất điển hình, ảnh rõ nét, gần như chắc chắn.
+- 0.65 đến 0.85: có triệu chứng nhưng giao thoa/gần giống giữa 2 bệnh (ví dụ các bệnh đốm đen trên lựu hoặc giai đoạn sớm).
+- 0.50 đến 0.64: ảnh mờ, thiếu sáng, góc xa hoặc dấu hiệu chưa rõ ràng.
 
 3. TỌA ĐỘ VÙNG CHÚ Ý CHO BẢN ĐỒ NHIỆT (lesion_boxes):
 - Trả về 1–6 vùng trọng tâm nổi bật trên bề mặt vỏ quả (vùng vết bệnh nếu có bệnh, hoặc các vùng bề mặt vỏ chính đặc trưng của quả nếu khỏe mạnh) dạng {ymin, xmin, ymax, xmax, weight} theo thang 0..1000 (ymin < ymax, xmin < xmax, weight 0.5..1.0). Khoanh trên thân quả, không khoanh nền.

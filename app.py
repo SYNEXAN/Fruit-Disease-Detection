@@ -541,6 +541,13 @@ CUSTOM_CSS = """
         height: 24px !important;
         padding: 2px !important;
     }
+    /* Đẩy cụm nút công cụ xuống dưới thanh chọn nguồn để không đè lên nút 'Dán ảnh' */
+    #image-input-box .icon-button-wrapper.top-panel,
+    [data-testid="image"] .icon-button-wrapper.top-panel {
+        top: 46px !important;
+        right: 6px !important;
+        z-index: 10 !important;
+    }
     /* Chiều cao khung ảnh cân đối với màn hình 667px của iPhone SE */
     .image-container img, [data-testid="image"] img {
         max-height: 310px !important;
@@ -1038,32 +1045,35 @@ with gr.Blocks(title="Hệ thống nhận diện và chẩn đoán bệnh cây �
                         )
 
                 # CỘT PHẢI: 3 khung kết quả viền xanh lá tách biệt
+                INITIAL_DIAGNOSIS_MD = (
+                    '<div class="result-card">\n'
+                    '<div class="result-card-header">Kết Quả Dự Đoán:</div>\n'
+                    '<div class="result-card-body">\n\n'
+                    "*Tải ảnh lên hoặc chụp camera rồi bấm **'Phân Tích & Chẩn Đoán'** để xem kết quả.*\n\n"
+                    '</div>\n'
+                    '</div>\n\n'
+                    '<div class="result-card">\n'
+                    '<div class="result-card-header">Tác Nhân Gây Bệnh:</div>\n'
+                    '<div class="result-card-body">\n\n'
+                    "*Thông tin tác nhân gây bệnh sẽ hiển thị sau khi phân tích.*\n\n"
+                    '</div>\n'
+                    '</div>\n\n'
+                    '<div class="result-card">\n'
+                    '<div class="result-card-header">Đề xuất xử lý:</div>\n'
+                    '<div class="result-card-body">\n\n'
+                    "*Khuyến nghị kiểm tra, xử lý và bảo quản sẽ hiển thị sau khi phân tích.*\n\n"
+                    '</div>\n'
+                    '</div>'
+                )
                 with gr.Column(scale=10, min_width=0, elem_id="detect-right-col"):
                     diagnosis_output = gr.Markdown(
-                        '<div class="result-card">\n'
-                        '<div class="result-card-header">Kết Quả Dự Đoán:</div>\n'
-                        '<div class="result-card-body">\n\n'
-                        "*Tải ảnh lên hoặc chụp camera rồi bấm **'Phân Tích & Chẩn Đoán'** để xem kết quả.*\n\n"
-                        '</div>\n'
-                        '</div>\n\n'
-                        '<div class="result-card">\n'
-                        '<div class="result-card-header">Tác Nhân Gây Bệnh:</div>\n'
-                        '<div class="result-card-body">\n\n'
-                        "*Thông tin tác nhân gây bệnh sẽ hiển thị sau khi phân tích.*\n\n"
-                        '</div>\n'
-                        '</div>\n\n'
-                        '<div class="result-card">\n'
-                        '<div class="result-card-header">Đề xuất xử lý:</div>\n'
-                        '<div class="result-card-body">\n\n'
-                        "*Khuyến nghị kiểm tra, xử lý và bảo quản sẽ hiển thị sau khi phân tích.*\n\n"
-                        '</div>\n'
-                        '</div>',
+                        INITIAL_DIAGNOSIS_MD,
                         elem_classes=["diagnosis-container"]
                     )
 
             img_input.clear(
-                fn=lambda: {"orig": None, "last_result": None, "last_md": None},
-                outputs=[orig_state]
+                fn=lambda: ({"orig": None, "last_result": None, "last_md": None}, INITIAL_DIAGNOSIS_MD),
+                outputs=[orig_state, diagnosis_output]
             )
 
             btn_predict.click(

@@ -48,6 +48,94 @@ def _get_client(api_key: str):
     return _CACHED_CLIENT
 
 
+def classify_fruit_species_with_gemini(
+    image: Any,
+    api_key: Optional[str] = None
+) -> Optional[Dict[str, str]]:
+    """
+    Nhận diện ngầm loại trái cây:
+    - Thuộc 3 loài hỗ trợ -> {"species": "mango" | "orange" | "pomegranate", "detected_name": ""}
+    - Ngoài 3 loài hỗ trợ -> {"species": "other", "detected_name": "<Tên tiếng Việt ngắn gọn>"}
+    - Thiếu key / lỗi mạng -> trả về None để fallback về mô hình ConvNeXt-V2 gốc.
+    """
+    active_key = (
+        api_key
+        if api_key is not None
+        else (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or GEMINI_API_KEY)
+    ).strip()
+    if not active_key:
+        return None
+
+    pil_img: Optional[Image.Image] = None
+    try:
+        if isinstance(image, Image.Image):
+            pil_img = image.convert("RGB").copy()
+        elif isinstance(image, np.ndarray):
+            pil_img = Image.fromarray(image.astype(np.uint8)).convert("RGB")
+        else:
+            return None
+
+        pil_img.thumbnail((256, 256), Image.Resampling.BILINEAR)
+
+        from google.genai import types
+        client = _get_client(active_key)
+        prompt = (
+            "Identify the main object/fruit in this image.\n"
+            "- If it is a mango (xoài), reply EXACTLY: mango\n"
+            "- If it is an orange/citrus tangerine (cam/quýt), reply EXACTLY: orange\n"
+            "- If it is a pomegranate (lựu), reply EXACTLY: pomegranate\n"
+            "- If it is ANY OTHER fruit or NOT a fruit, reply EXACTLY in this format: "
+            "other|<short Vietnamese name, e.g. Quả táo, Quả chuối, Quả ổi, Quả thanh long, Không phải trái cây>\n"
+            "Output ONLY that single line, nothing else."
+        )
+
+        # Ưu tiên gemini-3.5-flash tắt thinking (~1.5s, ổn định 100%), dự phòng flash-lite
+        species_attempts = [
+            ("gemini-3.5-flash", types.GenerateContentConfig(
+                max_output_tokens=32,
+                temperature=0.0,
+                thinking_config=types.ThinkingConfig(thinking_budget=0)
+            )),
+            ("gemini-3.5-flash-lite", types.GenerateContentConfig(
+                max_output_tokens=64,
+                temperature=0.0
+            )),
+        ]
+
+        for model_name, gen_config in species_attempts:
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=[pil_img, prompt],
+                    config=gen_config
+                )
+                if response and response.text:
+                    raw_line = response.text.strip().splitlines()[0].strip()
+                    low = raw_line.lower()
+                    if low.startswith("other"):
+                        detected_name = ""
+                        if "|" in raw_line:
+                            detected_name = raw_line.split("|", 1)[1].strip(" .\"'")
+                        return {
+                            "species": "other",
+                            "detected_name": detected_name or "Đối tượng ngoài danh mục hỗ trợ"
+                        }
+                    for candidate in ("mango", "orange", "pomegranate"):
+                        if candidate in low:
+                            return {"species": candidate, "detected_name": ""}
+            except Exception:
+                continue
+        return None
+    except Exception:
+        return None
+    finally:
+        if pil_img is not None:
+            try:
+                pil_img.close()
+            except Exception:
+                pass
+
+
 def explain_diagnosis_with_gemini(
     gradcam_image: Any,
     best_prediction: Dict[str, Any],
@@ -177,11 +265,23 @@ CÁC NGUYÊN TẮC BẮT BUỘC:
 
     try:
         from google.genai import types
-        gen_config = types.GenerateContentConfig(max_output_tokens=350, temperature=0.2)
         client = _get_client(active_key)
         contents = [pil_img, prompt_text] if pil_img is not None else [prompt_text]
-        
-        for model_name in PREFERRED_GEMINI_MODELS:
+
+        # Tắt thinking (thinking_budget=0) trên gemini-3.5-flash để phản hồi nhanh ~1.5-2s, dự phòng flash-lite
+        explain_attempts = [
+            ("gemini-3.5-flash", types.GenerateContentConfig(
+                max_output_tokens=700,
+                temperature=0.2,
+                thinking_config=types.ThinkingConfig(thinking_budget=0)
+            )),
+            ("gemini-3.5-flash-lite", types.GenerateContentConfig(
+                max_output_tokens=700,
+                temperature=0.2
+            )),
+        ]
+
+        for model_name, gen_config in explain_attempts:
             try:
                 response = client.models.generate_content(
                     model=model_name,

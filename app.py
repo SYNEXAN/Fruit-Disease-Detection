@@ -20,7 +20,7 @@ os.environ["MALLOC_MMAP_THRESHOLD_"] = "65536"
 
 from pathlib import Path
 from typing import Dict, Tuple, Optional, Any
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 import numpy as np
 
 def create_side_by_side_comparison(orig_img, cam_img):
@@ -30,16 +30,16 @@ def create_side_by_side_comparison(orig_img, cam_img):
     """
     try:
         if isinstance(orig_img, str):
-            im_orig = Image.open(orig_img).convert("RGB")
+            im_orig = ImageOps.exif_transpose(Image.open(orig_img)).convert("RGB")
         elif isinstance(orig_img, np.ndarray):
             im_orig = Image.fromarray(orig_img)
         elif isinstance(orig_img, Image.Image):
-            im_orig = orig_img.convert("RGB")
+            im_orig = ImageOps.exif_transpose(orig_img).convert("RGB")
         else:
             return cam_img
 
         if isinstance(cam_img, str):
-            im_cam = Image.open(cam_img).convert("RGB")
+            im_cam = ImageOps.exif_transpose(Image.open(cam_img)).convert("RGB")
         elif isinstance(cam_img, np.ndarray):
             im_cam = Image.fromarray(cam_img)
         elif isinstance(cam_img, Image.Image):
@@ -241,6 +241,23 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
             f'</div>\n'
             f'</div>'
         )
+
+    # Kiểm tra nếu ảnh không thuộc 3 loại quả hỗ trợ (Xoài, Cam, Lựu)
+    if result.get("unsupported_fruit"):
+        detected_name = result.get("detected_name") or "Đối tượng ngoài danh mục hỗ trợ"
+        unsupported_body = f"""
+- **Đối tượng nhận diện**: **{detected_name}** *(không nằm trong danh sách hỗ trợ)*
+- **Phạm vi chẩn đoán**: Hệ thống hiện chỉ hỗ trợ nhận diện và chẩn đoán bệnh trên 3 loại trái cây là **Xoài, Cam và Lựu**.
+- **Khuyến nghị**: Vui lòng chụp hoặc tải lên hình ảnh quả **Xoài, Cam hoặc Lựu** để hệ thống tiến hành phân tích chi tiết.
+"""
+        unsupported_md = _render_card(
+            "Loại Quả Chưa Được Hỗ Trợ:",
+            unsupported_body,
+            extra_class="result-card-warning"
+        )
+        yield gradcam_img, unsupported_md, cached_orig
+        cleanup_temp_memory()
+        return
 
     # Kiểm tra nếu độ tin cậy chưa đạt ngưỡng yêu cầu
     confidence_val = best.get("confidence", 0.0)

@@ -258,19 +258,48 @@ class AdvancedCMTLConvNeXt(nn.Module):
     def forward_features(self, x: torch.Tensor) -> torch.Tensor:
         return self.backbone.forward_features(x)
 
-    def forward(self, x: torch.Tensor, fruit_label: Optional[torch.Tensor] = None, detach_species_for_disease: bool = False) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        feat_map = self.forward_features(x)
+    def forward_heads_from_features(
+        self,
+        feat_map: torch.Tensor,
+        fruit_label: Optional[torch.Tensor] = None,
+        detach_species_for_disease: bool = False,
+        forced_species_idx: Optional[int] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
         f_fruit, f_peak, attn = self.spatial_pooling(feat_map)
         gate = self.lesion_to_species_gate(f_peak)
         f_species = f_fruit + gate * f_peak
         species_logits = self.species_head(f_species, label=fruit_label)
 
-        sp_cond = species_logits.detach() if detach_species_for_disease else species_logits
-        species_probs = F.softmax(sp_cond, dim=-1)
-        e_species = F.gelu(self.species_embed(species_probs))
+        if forced_species_idx is not None:
+            species_probs = torch.zeros(
+                (feat_map.size(0), species_logits.size(-1)),
+                dtype=feat_map.dtype,
+                device=feat_map.device
+            )
+            species_probs[:, forced_species_idx] = 1.0
+        else:
+            sp_cond = species_logits.detach() if detach_species_for_disease else species_logits
+            species_probs = F.softmax(sp_cond, dim=-1)
 
+        e_species = F.gelu(self.species_embed(species_probs))
         f_disease = torch.cat([f_peak, e_species], dim=-1)
         disease_logits = self.disease_head(f_disease)
+        return species_logits, disease_logits
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        fruit_label: Optional[torch.Tensor] = None,
+        detach_species_for_disease: bool = False,
+        forced_species_idx: Optional[int] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        feat_map = self.forward_features(x)
+        species_logits, disease_logits = self.forward_heads_from_features(
+            feat_map,
+            fruit_label=fruit_label,
+            detach_species_for_disease=detach_species_for_disease,
+            forced_species_idx=forced_species_idx
+        )
         return species_logits, disease_logits, feat_map
 
 
@@ -617,14 +646,73 @@ def predict_image(
     model_dtype = next(model.parameters()).dtype
     input_tensor = input_tensor.to(dtype=model_dtype, device=DEVICE)
 
-    # Single forward pass in torch.inference_mode() - Fast (0.3s) and zero memory bloat
-    with torch.inference_mode():
-        fruit_logits, disease_logits, feat_map = model(input_tensor)
+    # Parallel silent species check alongside ConvNeXt-V2 backbone (auto-fallback to native species_head on error/timeout)
+    _species_map = {"mango": 0, "orange": 1, "pomegranate": 2}
+    _sp_executor = None
+    _sp_future = None
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        from gemini_service import classify_fruit_species_with_gemini
+        _sp_executor = ThreadPoolExecutor(max_workers=1)
+        _sp_future = _sp_executor.submit(classify_fruit_species_with_gemini, orig_rgb)
+    except Exception:
+        _sp_future = None
 
-        sp_probs = F.softmax(fruit_logits, dim=-1)[0].cpu().numpy()
-        fruit_idx = int(np.argmax(sp_probs))
-        fruit_key = ["mango", "orange", "pomegranate"][fruit_idx]
-        fruit_confidence = float(sp_probs[fruit_idx])
+    # Single backbone pass in torch.inference_mode() - Fast (0.3s) and zero memory bloat
+    with torch.inference_mode():
+        feat_map = model.forward_features(input_tensor)
+
+        forced_species_idx: Optional[int] = None
+        unsupported_detected_name: Optional[str] = None
+        if _sp_future is not None:
+            try:
+                api_res = _sp_future.result(timeout=8.0)
+                if isinstance(api_res, dict):
+                    api_species = api_res.get("species")
+                    if api_species == "other":
+                        unsupported_detected_name = api_res.get("detected_name") or "Đối tượng ngoài danh mục hỗ trợ"
+                    elif api_species in _species_map:
+                        forced_species_idx = _species_map[api_species]
+                elif isinstance(api_res, str) and api_res in _species_map:
+                    forced_species_idx = _species_map[api_res]
+            except Exception:
+                forced_species_idx = None
+            finally:
+                if _sp_executor is not None:
+                    _sp_executor.shutdown(wait=False)
+
+        if unsupported_detected_name is not None:
+            del feat_map, input_tensor
+            gc.collect()
+            return {
+                "unsupported_fruit": True,
+                "detected_name": unsupported_detected_name,
+                "predictions": [],
+                "best": {
+                    "class": "unsupported",
+                    "vn_name": unsupported_detected_name,
+                    "confidence": 0.0,
+                    "percentage": "0.00%"
+                },
+                "gradcam_image": orig_rgb,
+                "disease_info": {},
+                "pathogen_info": {}
+            }
+
+        fruit_logits, disease_logits = model.forward_heads_from_features(
+            feat_map,
+            forced_species_idx=forced_species_idx
+        )
+
+        if forced_species_idx is not None:
+            fruit_idx = forced_species_idx
+            fruit_key = ["mango", "orange", "pomegranate"][fruit_idx]
+            fruit_confidence = 1.0
+        else:
+            sp_probs = F.softmax(fruit_logits, dim=-1)[0].cpu().numpy()
+            fruit_idx = int(np.argmax(sp_probs))
+            fruit_key = ["mango", "orange", "pomegranate"][fruit_idx]
+            fruit_confidence = float(sp_probs[fruit_idx])
 
         valid_indices = FRUIT_GROUPS[fruit_key]
         cond_probs = F.softmax(disease_logits[0, valid_indices], dim=-1).cpu().numpy()

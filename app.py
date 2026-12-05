@@ -918,6 +918,16 @@ with gr.Blocks(title="Hệ thống nhận diện và chẩn đoán bệnh cây �
                         height=380,
                         buttons=["download", "share", "fullscreen"],
                         placeholder="# Kéo thả ảnh vào đây\n- hoặc -\nBấm để tải ảnh lên",
+                        webcam_options=gr.WebcamOptions(
+                            mirror=False,
+                            constraints={
+                                "video": {
+                                    "facingMode": {"ideal": "environment"},
+                                    "width": {"ideal": 1920},
+                                    "height": {"ideal": 1440},
+                                }
+                            },
+                        ),
                         elem_id="image-input-box"
                     )
                     btn_predict = gr.Button("Phân Tích & Chẩn Đoán", variant="primary", size="lg", elem_id="btn-predict-action")

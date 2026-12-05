@@ -923,8 +923,8 @@ with gr.Blocks(title="Hệ thống nhận diện và chẩn đoán bệnh cây �
                             constraints={
                                 "video": {
                                     "facingMode": {"ideal": "environment"},
-                                    "width": {"ideal": 1920},
-                                    "height": {"ideal": 1440},
+                                    "width": {"ideal": 960},
+                                    "height": {"ideal": 720},
                                 }
                             },
                         ),

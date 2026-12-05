@@ -1080,21 +1080,21 @@ with gr.Blocks(title="Hệ thống nhận diện và chẩn đoán bệnh cây �
 
 | STT | Loại Quả | Tên Lớp Kỹ Thuật | Tên Bệnh Tiếng Việt | Mức Độ |
 | :---: | :---: | :--- | :--- | :---: |
-| 1 | Xoài | `mango_Anthracnose` | Bệnh thán thư xoài | ⚪ Nguy hiểm |
-| 2 | Xoài | `mango_Bacterial_Canker` | Bệnh loét vi khuẩn xoài | ⚪ Nguy hiểm |
-| 3 | Xoài | `mango_Healthy` | Xoài khỏe mạnh | ⚪ An toàn |
-| 4 | Xoài | `mango_Powdery_Mildew` | Bệnh phấn trắng xoài | ⚪ Trung bình |
-| 5 | Xoài | `mango_Scab` | Bệnh vảy nấm ghẻ xoài | ⚪ Trung bình |
-| 6 | Xoài | `mango_Sooty_Mould` | Bệnh bồ hóng muội đen xoài | ⚪ Trung bình |
-| 7 | Xoài | `mango_Stem_End_Rot` | Bệnh thối đầu cuống quả xoài | ⚪ Nguy hiểm |
-| 8 | Cam | `orange_Citrus_Canker` | Bệnh loét vi khuẩn trên cam | ⚪ Nguy hiểm |
-| 9 | Cam | `orange_Citrus_Melanose` | Bệnh đốm sẹo gôm đen Melanose | ⚪ Trung bình |
-| 10 | Cam | `orange_Healthy` | Cam khỏe mạnh | ⚪ An toàn |
-| 11 | Lựu | `pomegranate_Alternaria` | Bệnh đốm thối đen Alternaria | ⚪ Nguy hiểm |
-| 12 | Lựu | `pomegranate_Anthracnose` | Bệnh thán thư quả lựu | ⚪ Trung bình |
-| 13 | Lựu | `pomegranate_Bacterial_Blight` | Bệnh cháy vi khuẩn trên lựu | ⚪ Nguy hiểm |
-| 14 | Lựu | `pomegranate_Cercospora` | Bệnh đốm mắt chim Cercospora | ⚪ Trung bình |
-| 15 | Lựu | `pomegranate_Healthy` | Lựu khỏe mạnh | ⚪ An toàn |
+| 1 | Xoài | `mango_Anthracnose` | Bệnh thán thư xoài | 🔴 Nguy hiểm |
+| 2 | Xoài | `mango_Bacterial_Canker` | Bệnh loét vi khuẩn xoài | 🔴 Nguy hiểm |
+| 3 | Xoài | `mango_Healthy` | Xoài khỏe mạnh | 🟢 An toàn |
+| 4 | Xoài | `mango_Powdery_Mildew` | Bệnh phấn trắng xoài | 🟡 Trung bình |
+| 5 | Xoài | `mango_Scab` | Bệnh vảy nấm ghẻ xoài | 🟡 Trung bình |
+| 6 | Xoài | `mango_Sooty_Mould` | Bệnh bồ hóng muội đen xoài | 🟡 Trung bình |
+| 7 | Xoài | `mango_Stem_End_Rot` | Bệnh thối đầu cuống quả xoài | 🔴 Nguy hiểm |
+| 8 | Cam | `orange_Citrus_Canker` | Bệnh loét vi khuẩn trên cam | 🔴 Nguy hiểm |
+| 9 | Cam | `orange_Citrus_Melanose` | Bệnh đốm sẹo gôm đen Melanose | 🟡 Trung bình |
+| 10 | Cam | `orange_Healthy` | Cam khỏe mạnh | 🟢 An toàn |
+| 11 | Lựu | `pomegranate_Alternaria` | Bệnh đốm thối đen Alternaria | 🔴 Nguy hiểm |
+| 12 | Lựu | `pomegranate_Anthracnose` | Bệnh thán thư quả lựu | 🟡 Trung bình |
+| 13 | Lựu | `pomegranate_Bacterial_Blight` | Bệnh cháy vi khuẩn trên lựu | 🔴 Nguy hiểm |
+| 14 | Lựu | `pomegranate_Cercospora` | Bệnh đốm mắt chim Cercospora | 🟡 Trung bình |
+| 15 | Lựu | `pomegranate_Healthy` | Lựu khỏe mạnh | 🟢 An toàn |
             """, elem_id="handbook-content")
 
 def _start_anti_sleep_thread():

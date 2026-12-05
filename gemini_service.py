@@ -454,3 +454,483 @@ def _get_default_farmer_fallback(
 - **Chuyển kiểm định khi cần**: Nếu vết bệnh ăn sâu vào thịt quả hoặc xuất hiện trên diện rộng của lô hàng, chuyển mẫu đến bộ phận kiểm định chuyên môn để xử lý kịp thời."""
 
     return {"explanation": explanation, "pathogen_analysis": pathogen_analysis, "advice": advice}
+
+
+# ============================================================
+# QUY TRÌNH FULL GEMINI (1 LẦN GỌI DUY NHẤT + GRAD-CAM TỪ TỌA ĐỘ)
+# Khóa cứng 15 lớp bệnh + "unsupported" bằng Structured Output JSON Schema
+# ============================================================
+
+FULL_GEMINI_SYSTEM_PROMPT = """Bạn là một Bác sĩ Cây trồng (Bác sĩ Nông sản) chuyên sâu về bệnh học trái cây, đang trực tiếp thăm khám và chẩn đoán bệnh trên đúng 3 loại quả: Xoài, Cam và Lựu.
+
+NHIỆM VỤ:
+Quan sát thật kỹ bề mặt vỏ quả (màu sắc vết bệnh, hình dạng viền, độ lồi/lõm, vị trí cuống/thân, có nứt vỏ hay phủ phấn/muội hay không) và trả về JSON theo đúng schema quy định.
+
+1. PHÂN LOẠI 2 BƯỚC BẮT BUỘC (TÁCH BIỆT LOẠI QUẢ & NHÃN BỆNH):
+- Bước A — Xác định loại quả (fruit_type):
+  + Chỉ hỗ trợ cố định 3 loại quả: "mango" (Xoài), "orange" (Cam), "pomegranate" (Lựu).
+  + CHỈ chọn fruit_type = "unsupported" khi hình ảnh KHÔNG PHẢI quả Xoài, Cam hay Lựu. Khi đó đặt confidence = 0.0, lesion_boxes = [] và để rỗng "" tất cả các trường văn bản.
+  + Nếu hình ảnh ĐÃ LÀ quả Xoài, Cam hoặc Lựu thì TUYỆT ĐỐI KHÔNG được chọn "unsupported".
+
+- Bước B — Chẩn đoán phân biệt và chọn đúng 1 nhãn bệnh thuộc loại quả đó (disease_class):
+  + Khi fruit_type là "mango", BẮT BUỘC chọn 1 trong 7 nhãn và đối chiếu kỹ các cặp dễ nhầm:
+    * mango_Anthracnose (Bệnh thán thư xoài): đốm đen/nâu sẫm hình tròn hoặc mảng bất định, bề mặt phẳng hoặc hơi lõm mịn, KHÔNG nứt hình sao, KHÔNG sần sùi nổi cục.
+    * mango_Bacterial_Canker (Bệnh loét vi khuẩn xoài): vết loét góc cạnh hoặc nứt toác hình sao, mép sần sùi nổi gờ cứng, thường kèm vệt dịch/nhựa đen rỉ ra.
+    * mango_Stem_End_Rot (Bệnh thối đầu cuống quả xoài): vùng thối nâu sẫm/tím đen tập trung bắt đầu từ đầu cuống lan dần xuống thân quả.
+    * mango_Scab (Bệnh vảy nấm ghẻ xoài): mảng sẹo khô màu nâu xám/xám nhạt sần sùi lồi lên như da cóc hoặc lớp bần cứng.
+    * mango_Powdery_Mildew (Bệnh phấn trắng xoài): lớp bột phấn màu trắng/trắng xám mịn phủ trên vỏ quả.
+    * mango_Sooty_Mould (Bệnh bồ hóng muội đen xoài): lớp màng muội đen mịn như than/nhung bám phủ trên bề mặt vỏ (không ăn lõm thối thịt quả).
+    * mango_Healthy (Xoài khỏe mạnh): vỏ lành lặn, không có vết bệnh nấm/vi khuẩn/thối rõ rệt.
+
+  + Khi fruit_type là "orange", BẮT BUỘC chọn 1 trong 3 nhãn và phân biệt rõ:
+    * orange_Citrus_Canker (Bệnh loét vi khuẩn trên cam): các nốt sẹo nổi gồ thô ráp màu nâu xám, kích thước rõ, tâm nứt và thường có quầng vàng sáng (halo) bao quanh.
+    * orange_Citrus_Melanose (Bệnh đốm sẹo gôm đen Melanose): rất nhiều chấm/đốm nhỏ li ti màu nâu đen sần nhám rải rác hoặc chảy thành vệt nước mắt trên vỏ, KHÔNG có quầng vàng lớn.
+    * orange_Healthy (Cam khỏe mạnh): vỏ căng sáng, không có nốt loét hay đốm gôm đen.
+
+  + Khi fruit_type là "pomegranate", BẮT BUỘC chọn 1 trong 5 nhãn và phân biệt rõ:
+    * pomegranate_Cercospora (Bệnh đốm mắt chim Cercospora): nhiều đốm tròn nhỏ màu nâu sẫm/đen có viền rõ nét rải rác trên vỏ, vỏ quả không nứt toác.
+    * pomegranate_Anthracnose (Bệnh thán thư quả lựu): đốm tròn nâu sẫm kích thước trung bình đến lớn, hơi lõm, dễ liên kết thành mảng thâm nâu.
+    * pomegranate_Alternaria (Bệnh đốm thối đen Alternaria): mảng thối đen/nâu đen lớn lan rộng trên vỏ hoặc tập trung từ vùng đài hoa.
+    * pomegranate_Bacterial_Blight (Bệnh cháy vi khuẩn trên lựu): vết đốm đen góc cạnh sũng nước, đặc trưng thường đi kèm vết nứt toác vỏ quả.
+    * pomegranate_Healthy (Lựu khỏe mạnh): vỏ láng mịn, không đốm bệnh hay nứt thối.
+
+  + Ngay cả khi vết bệnh mờ hoặc chưa điển hình hoàn toàn, vẫn BẮT BUỘC chọn nhãn bệnh phù hợp/gần nhất thuộc đúng loại quả đó và phản ánh mức độ chắc chắn vào confidence.
+
+2. ĐỘ TỰ TIN (confidence):
+Tự đánh giá xác suất tự tin thực tế trong khoảng 0.50 đến tối đa 0.99 (không vượt quá 0.99).
+
+3. TỌA ĐỘ VÙNG CHÚ Ý CHO BẢN ĐỒ NHIỆT (lesion_boxes):
+- Trả về 1–6 vùng trọng tâm nổi bật trên bề mặt vỏ quả (vùng vết bệnh nếu có bệnh, hoặc các vùng bề mặt vỏ chính đặc trưng của quả nếu khỏe mạnh) dạng {ymin, xmin, ymax, xmax, weight} theo thang 0..1000 (ymin < ymax, xmin < xmax, weight 0.5..1.0). Khoanh trên thân quả, không khoanh nền.
+
+4. NỘI DUNG TƯ VẤN BÁC SĨ NÔNG SẢN:
+CÁC NGUYÊN TẮC BẮT BUỘC:
+- KHÔNG viết lời chào hỏi. Bắt đầu ngay vào nội dung.
+- KHÔNG tự thêm gạch đầu dòng hay tiêu đề mục.
+- TUYỆT ĐỐI KHÔNG sử dụng thuật ngữ kỹ thuật máy móc như: "Grad-CAM", "EfficientNet-B0", "mô hình AI", "mạng nơ-ron", "bản đồ nhiệt", "bounding box", "cơ sở dữ liệu".
+- TUYỆT ĐỐI KHÔNG nhắc tên bất kỳ loại quả nào ngoài Xoài, Cam và Lựu.
+- VIẾT THẬT NGẮN GỌN, SÚC TÍCH, đi thẳng vào trọng tâm cho từng trường JSON sau:
+
++ explanation (1 đến 2 câu):
+  Vùng khoanh màu đỏ/vàng trên vỏ chỉ ra triệu chứng gì và vì sao nhận định quả đang trong tình trạng bệnh đã chọn (nếu khỏe mạnh: xác nhận bề mặt vỏ quả đồng đều, nguyên vẹn, không có dấu hiệu bệnh).
+
++ pathogen_analysis (văn xuôi tự nhiên, TUYỆT ĐỐI KHÔNG gạch đầu dòng):
+  * Nếu quả khỏe mạnh: viết đúng 1 câu ngắn gọn xác nhận bề mặt vỏ quả nguyên vẹn, tế bào biểu bì phát triển tốt, không ghi nhận dấu hiệu xâm nhiễm của các loài nấm bệnh hay vi khuẩn.
+  * Nếu quả bị bệnh: viết 1 đoạn văn xuôi tự nhiên 2–3 câu, BẮT BUỘC đề cập trực tiếp tên khoa học của tác nhân gây bệnh tương ứng ngay trong câu mở đầu, sau đó phân tích cụ thể con đường xâm nhập và lây lan của chính tác nhân này trên quả.
+
++ Đề xuất xử lý (mỗi trường đúng 1 câu ngắn gọn; tham chiếu nhiệt độ bảo quản chuẩn: Xoài 12°C - 13°C, độ ẩm 85% - 90%, tránh dưới 10°C làm thâm da; Cam 5°C - 8°C, độ ẩm 85% - 90%; Lựu 5°C - 7°C, độ ẩm 90% - 95%):
+  * Nếu quả khỏe mạnh: chỉ điền advice_bao_quan (nêu nhiệt độ và độ ẩm chuẩn phù hợp để giữ quả tươi ngon lâu nhất, hạn chế đọng nước và tổn thương cơ học); để rỗng "" cho advice_cach_ly, advice_kiem_tra, advice_kiem_dinh.
+  * Nếu quả bị bệnh: điền đủ cả 4 trường:
+    - advice_cach_ly: hướng dẫn cách ly quả bị bệnh ra khỏi lô trái cây khỏe mạnh để hạn chế nguy cơ lây nhiễm chéo.
+    - advice_kiem_tra: hướng dẫn quan sát mức độ lan rộng của vết bệnh, kiểm tra độ mềm, tình trạng thối và các dấu hiệu bất thường khác trên quả.
+    - advice_bao_quan: nêu nhiệt độ và độ ẩm bảo quản chuẩn cho đúng loại quả đó, lưu ý giữ vỏ ráo thoáng, hạn chế đọng nước và tổn thương cơ học.
+    - advice_kiem_dinh: nêu rõ nếu vết bệnh thối sâu, lan rộng hoặc nghi ngờ mầm bệnh nguy hiểm thì chuyển mẫu đến bộ phận kiểm định chuyên môn."""
+
+
+# LRU Cache siêu nhẹ (~60 KB RAM cho tối đa 20 ảnh, chỉ lưu JSON text, không lưu bitmap)
+from collections import OrderedDict
+_DIAGNOSIS_JSON_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_DIAGNOSIS_CACHE_MAX = 20
+
+
+def _compute_image_sha256(image_source: Any, fallback_pil: Optional[Image.Image] = None) -> str:
+    """Tính mã băm SHA-256 của ảnh đầu vào để nhận diện ảnh trùng nội dung."""
+    import hashlib
+    h = hashlib.sha256()
+    if isinstance(image_source, str) and os.path.isfile(image_source):
+        with open(image_source, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    if fallback_pil is not None:
+        h.update(fallback_pil.tobytes())
+        h.update(f"{fallback_pil.size}".encode("utf-8"))
+        return h.hexdigest()
+    return ""
+
+
+def _compute_convnext_gradcam_for_class(
+    image_source: Any,
+    target_idx: int,
+    precomputed: Optional[Tuple[Any, Any, Any]] = None,
+) -> Optional[Image.Image]:
+    """Dựng Grad-CAM thật từ mô hình ConvNeXt-V2 (inference.py) cho đúng lớp bệnh target_idx."""
+    try:
+        import torch
+        from inference import get_model, preprocess_image, compute_gradcam
+
+        if precomputed is not None:
+            model, feat_map, orig_rgb = precomputed
+        else:
+            model = get_model()
+            model_dtype = next(model.parameters()).dtype
+            input_tensor, orig_rgb = preprocess_image(image_source)
+            with torch.inference_mode():
+                feat_map = model.backbone.forward_features(input_tensor.to(dtype=model_dtype))
+            del input_tensor
+
+        cam_rgb = compute_gradcam(model, feat_map, orig_rgb, target_idx=target_idx)
+        del feat_map
+        return Image.fromarray(cam_rgb)
+    except Exception as e:
+        print(f"[GeminiService] Cảnh báo tạo Grad-CAM ConvNeXt-V2: {e}", flush=True)
+        return None
+
+
+def _load_pil_upright(image_source: Any) -> Optional[Image.Image]:
+    """Đọc ảnh đầu vào (đường dẫn, PIL.Image hoặc numpy array) và xoay đúng chiều EXIF."""
+    from PIL import ImageOps
+    if image_source is None:
+        return None
+    if isinstance(image_source, str):
+        with Image.open(image_source) as im:
+            return ImageOps.exif_transpose(im).convert("RGB")
+    if isinstance(image_source, Image.Image):
+        return ImageOps.exif_transpose(image_source).convert("RGB")
+    if isinstance(image_source, np.ndarray):
+        return Image.fromarray(image_source.astype(np.uint8)).convert("RGB")
+    return None
+
+
+def render_gradcam_from_boxes(
+    image_source: Any,
+    lesion_boxes: Any,
+    is_healthy: bool = False,
+    max_disp: int = 512,
+) -> Optional[Image.Image]:
+    """
+    Dựng bản đồ nhiệt kiểu Grad-CAM (cv2.COLORMAP_JET với Gaussian 2D mềm mượt)
+    từ danh sách tọa độ lesion_boxes [{ymin, xmin, ymax, xmax, weight}] theo thang 0..1000.
+    """
+    import cv2
+
+    pil_img = _load_pil_upright(image_source)
+    if pil_img is None:
+        return None
+
+    w, h = pil_img.size
+    if max(w, h) > max_disp:
+        scale = max_disp / float(max(w, h))
+        pil_img = pil_img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+        w, h = pil_img.size
+
+    rgb = np.array(pil_img, dtype=np.uint8)
+    heatmap = np.zeros((h, w), dtype=np.float32)
+
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    valid_boxes = []
+    if isinstance(lesion_boxes, list):
+        for box in lesion_boxes:
+            if not isinstance(box, dict):
+                continue
+            try:
+                ymin = max(0.0, min(1000.0, float(box.get("ymin", 0))))
+                xmin = max(0.0, min(1000.0, float(box.get("xmin", 0))))
+                ymax = max(0.0, min(1000.0, float(box.get("ymax", 0))))
+                xmax = max(0.0, min(1000.0, float(box.get("xmax", 0))))
+                weight = max(0.25, min(1.0, float(box.get("weight", 0.85))))
+                if ymax > ymin + 5 and xmax > xmin + 5:
+                    valid_boxes.append((ymin, xmin, ymax, xmax, weight))
+            except Exception:
+                continue
+
+    if not valid_boxes:
+        # Fallback nhẹ ở tâm quả nếu không có tọa độ
+        cy, cx = h * 0.5, w * 0.5
+        sy, sx = h * 0.24, w * 0.24
+        heatmap = np.exp(-0.5 * (((yy - cy) / sy) ** 2 + ((xx - cx) / sx) ** 2)) * 0.85
+    else:
+        for ymin, xmin, ymax, xmax, weight in valid_boxes:
+            y1 = (ymin / 1000.0) * h
+            x1 = (xmin / 1000.0) * w
+            y2 = (ymax / 1000.0) * h
+            x2 = (xmax / 1000.0) * w
+            cy = 0.5 * (y1 + y2)
+            cx = 0.5 * (x1 + x2)
+            # Độ lan tỏa vừa phải: mềm tự nhiên kiểu Grad-CAM nhưng bám gọn vùng bệnh trên quả
+            sy = max(h * 0.09, (y2 - y1) * 0.50)
+            sx = max(w * 0.09, (x2 - x1) * 0.50)
+            blob = np.exp(-0.5 * (((yy - cy) / sy) ** 2 + ((xx - cx) / sx) ** 2)) * weight
+            heatmap += blob
+
+        # Lưới đặc trưng 12x12 nội suy mượt: gọn hơn 8x8, không loang tràn ra nền
+        coarse = cv2.resize(heatmap, (12, 12), interpolation=cv2.INTER_AREA)
+        heatmap = cv2.resize(coarse, (w, h), interpolation=cv2.INTER_CUBIC)
+        heatmap = np.maximum(heatmap, 0.0)
+
+    max_val = float(heatmap.max())
+    if max_val > 1e-6:
+        heatmap = np.clip(heatmap / max_val, 0.0, 1.0)
+        heatmap = np.power(heatmap, 0.90)
+
+    # Làm mượt Gaussian vừa phải kiểu Grad-CAM
+    ksize = max(17, (min(h, w) // 14) | 1)
+    heatmap = cv2.GaussianBlur(heatmap, (ksize, ksize), 0)
+
+    hm_uint8 = np.uint8(np.clip(heatmap * 255.0, 0, 255))
+    jet_bgr = cv2.applyColorMap(hm_uint8, cv2.COLORMAP_JET)
+    jet_rgb = cv2.cvtColor(jet_bgr, cv2.COLOR_BGR2RGB)
+
+    alpha = 0.44
+    blended = np.clip((1.0 - alpha) * rgb.astype(np.float32) + alpha * jet_rgb.astype(np.float32), 0, 255).astype(np.uint8)
+    return Image.fromarray(blended)
+
+
+def _clean_single_line(text: str) -> str:
+    """Làm sạch text thuần từ JSON (bỏ gạch đầu dòng thừa, gộp thành 1 dòng gọn)."""
+    if not text:
+        return ""
+    parts = [ln.lstrip("-•* ").strip() for ln in str(text).splitlines() if ln.strip()]
+    return " ".join(parts).strip()
+
+
+def diagnose_full_with_gemini(
+    image_source: Any,
+    api_key: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Thực hiện toàn bộ quy trình chẩn đoán chỉ trong ĐÚNG 1 LẦN GỌI GEMINI DUY NHẤT:
+    - Khóa cứng 15 lớp bệnh + "unsupported" qua Structured Output JSON Schema (enum).
+    - Khóa trần độ tự tin <= 99% (0.99).
+    - Tự dựng bản đồ nhiệt Grad-CAM từ tọa độ lesion_boxes trả về.
+    - Trả về None nếu thiếu API key hoặc lỗi mạng để app.py fallback an toàn về inference.py.
+    """
+    import json
+    from classes import FRUIT_CLASSES, FRUIT_VN_MAP, DISEASE_INFO, get_pathogen_info
+
+    active_key = (
+        api_key
+        if api_key is not None
+        else (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or GEMINI_API_KEY)
+    ).strip()
+    if not active_key:
+        return None
+
+    orig_pil = _load_pil_upright(image_source)
+    if orig_pil is None:
+        return None
+
+    send_pil = orig_pil.copy()
+    send_pil.thumbnail((768, 768), Image.Resampling.LANCZOS)
+
+    response_schema = {
+        "type": "OBJECT",
+        "required": [
+            "fruit_type",
+            "disease_class",
+            "confidence",
+            "lesion_boxes",
+            "explanation",
+            "pathogen_analysis",
+            "advice_cach_ly",
+            "advice_kiem_tra",
+            "advice_bao_quan",
+            "advice_kiem_dinh",
+        ],
+        "properties": {
+            "fruit_type": {"type": "STRING", "enum": ["mango", "orange", "pomegranate", "unsupported"]},
+            "disease_class": {"type": "STRING", "enum": list(FRUIT_CLASSES)},
+            "confidence": {"type": "NUMBER"},
+            "lesion_boxes": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "required": ["ymin", "xmin", "ymax", "xmax", "weight"],
+                    "properties": {
+                        "ymin": {"type": "INTEGER"},
+                        "xmin": {"type": "INTEGER"},
+                        "ymax": {"type": "INTEGER"},
+                        "xmax": {"type": "INTEGER"},
+                        "weight": {"type": "NUMBER"},
+                    },
+                },
+            },
+            "explanation": {"type": "STRING"},
+            "pathogen_analysis": {"type": "STRING"},
+            "advice_cach_ly": {"type": "STRING"},
+            "advice_kiem_tra": {"type": "STRING"},
+            "advice_bao_quan": {"type": "STRING"},
+            "advice_kiem_dinh": {"type": "STRING"},
+        },
+    }
+
+    img_hash = _compute_image_sha256(image_source, orig_pil)
+
+    try:
+        from google.genai import types
+        client = _get_client(active_key)
+
+        data = None
+        if img_hash and img_hash in _DIAGNOSIS_JSON_CACHE:
+            _DIAGNOSIS_JSON_CACHE.move_to_end(img_hash)
+            data = dict(_DIAGNOSIS_JSON_CACHE[img_hash])
+        else:
+            for model_name in PREFERRED_GEMINI_MODELS:
+                try:
+                    gen_config = types.GenerateContentConfig(
+                        system_instruction=FULL_GEMINI_SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                        response_schema=response_schema,
+                        temperature=0.0,
+                        max_output_tokens=1024,
+                        thinking_config=types.ThinkingConfig(thinking_level="LOW"),
+                    )
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=[send_pil, "Hãy chẩn đoán hình ảnh trái cây này và trả về đúng JSON schema."],
+                        config=gen_config,
+                    )
+                    if response and response.text:
+                        data = json.loads(response.text)
+                        break
+                except Exception as e:
+                    print(f"[GeminiService] Full diagnosis thử model {model_name} thất bại: {e}", flush=True)
+                    continue
+
+            if isinstance(data, dict) and img_hash:
+                _DIAGNOSIS_JSON_CACHE[img_hash] = dict(data)
+                _DIAGNOSIS_JSON_CACHE.move_to_end(img_hash)
+                while len(_DIAGNOSIS_JSON_CACHE) > _DIAGNOSIS_CACHE_MAX:
+                    _DIAGNOSIS_JSON_CACHE.popitem(last=False)
+
+        if not isinstance(data, dict):
+            return None
+
+        fruit_type = str(data.get("fruit_type", "")).strip().lower()
+        disease_class = str(data.get("disease_class", "")).strip()
+
+        # Chỉ trả unsupported khi loại quả không thuộc Xoài, Cam, Lựu
+        if fruit_type == "unsupported" or fruit_type not in ("mango", "orange", "pomegranate"):
+            disp_img = orig_pil.copy()
+            disp_img.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            return {
+                "unsupported_fruit": True,
+                "gradcam_image": disp_img,
+            }
+
+        # Đảm bảo nhãn bệnh luôn thuộc đúng loại quả đã nhận diện
+        if disease_class not in FRUIT_CLASSES or not disease_class.startswith(f"{fruit_type}_"):
+            disease_class = f"{fruit_type}_Healthy"
+
+        # Khóa trần độ tự tin <= 99% (0.99)
+        try:
+            raw_conf = float(data.get("confidence", 0.85))
+            if raw_conf > 1.0:
+                raw_conf = raw_conf / 100.0
+        except Exception:
+            raw_conf = 0.85
+        confidence = min(0.99, max(0.0, raw_conf))
+
+        vn_name = FRUIT_VN_MAP.get(disease_class, disease_class)
+        disease_info = DISEASE_INFO.get(disease_class, {})
+        pathogen_info = get_pathogen_info(disease_class)
+        fruit = disease_info.get("fruit", "Trái cây")
+        is_healthy = "healthy" in disease_class.lower()
+
+        # Xác định mức độ phân loại cố định theo sổ tay 15 bệnh
+        raw_status = str(disease_info.get("status", "")).lower()
+        raw_severity = str(disease_info.get("severity", "")).lower()
+        if is_healthy or raw_status == "healthy" or "an toàn" in raw_severity or "không" in raw_severity:
+            phan_loai = "An toàn"
+        elif raw_status == "danger" or "cao" in raw_severity or "nguy hiểm" in raw_severity:
+            phan_loai = "Nguy hiểm"
+        else:
+            phan_loai = "Trung bình"
+
+        # Dựng Grad-CAM gọn mềm từ tọa độ lesion_boxes của Gemini
+        gradcam_img = render_gradcam_from_boxes(
+            orig_pil,
+            data.get("lesion_boxes", []),
+            is_healthy=is_healthy,
+            max_disp=512,
+        )
+
+        # Lấy & làm sạch văn bản thuần rồi điền vào template cố định 100%
+        explanation = _clean_single_line(data.get("explanation", ""))
+        pathogen_analysis = _clean_single_line(data.get("pathogen_analysis", ""))
+        advice_cach_ly = _clean_single_line(data.get("advice_cach_ly", ""))
+        advice_kiem_tra = _clean_single_line(data.get("advice_kiem_tra", ""))
+        advice_bao_quan = _clean_single_line(data.get("advice_bao_quan", ""))
+        advice_kiem_dinh = _clean_single_line(data.get("advice_kiem_dinh", ""))
+
+        # Đảm bảo tên khoa học từ TacNhan.json luôn xuất hiện đúng nếu có bệnh
+        tac_nhan_list = [tn.strip() for tn in pathogen_info.get("tac_nhan", []) if tn.strip()]
+        loai_tac_nhan = pathogen_info.get("loai", "Vi nấm")
+        tac_nhan_formatted = ", ".join([f"*{tn}*" for tn in tac_nhan_list]) if tac_nhan_list else ""
+
+        fallback_texts = _get_default_farmer_fallback(
+            vn_name=vn_name,
+            fruit=fruit,
+            is_healthy=is_healthy,
+            phan_loai_tab3=phan_loai,
+            has_specific_pathogen=bool(tac_nhan_list),
+            tac_nhan_formatted=tac_nhan_formatted,
+            loai_tac_nhan=loai_tac_nhan,
+        )
+
+        if not explanation:
+            explanation = fallback_texts["explanation"]
+        if not pathogen_analysis:
+            pathogen_analysis = fallback_texts["pathogen_analysis"]
+        elif (not is_healthy) and tac_nhan_list:
+            pa_low = pathogen_analysis.lower()
+            has_match = any(
+                (tn.lower() in pa_low) or (tn.split()[0].lower() in pa_low)
+                for tn in tac_nhan_list
+            )
+            if not has_match:
+                pathogen_analysis = f"Bệnh do {loai_tac_nhan.lower()} {tac_nhan_formatted} gây hại. {pathogen_analysis}"
+
+        temp_guide = {
+            "Xoài": "12°C - 13°C, độ ẩm 85% - 90% (tránh dưới 10°C làm thâm da)",
+            "Cam": "5°C - 8°C, độ ẩm 85% - 90%",
+            "Lựu": "5°C - 7°C, độ ẩm 90% - 95%",
+        }.get(fruit, "8°C - 12°C, độ ẩm 85% - 90%")
+
+        if is_healthy:
+            if not advice_bao_quan:
+                advice_bao_quan = f"Bảo quản {fruit} ở điều kiện {temp_guide}, tránh đọng nước và va đập cơ học để giữ quả tươi lâu."
+            advice_md = (
+                f"- **Phân loại**: An toàn\n"
+                f"- **Điều chỉnh bảo quản**: {advice_bao_quan}"
+            )
+        else:
+            if not advice_cach_ly:
+                advice_cach_ly = f"Tách ngay quả {fruit} bị {vn_name} ra khỏi lô trái cây khỏe mạnh để ngăn lây nhiễm chéo."
+            if not advice_kiem_tra:
+                advice_kiem_tra = f"Quan sát mức độ lan rộng của vết bệnh {vn_name}, kiểm tra độ mềm và dấu hiệu thối sâu trên quả {fruit}."
+            if not advice_bao_quan:
+                advice_bao_quan = f"Bảo quản {fruit} ở mức nhiệt {temp_guide}, giữ bề mặt vỏ khô thoáng và hạn chế đọng ẩm."
+            if not advice_kiem_dinh:
+                advice_kiem_dinh = "Nếu vết bệnh thối sâu, lan rộng nhanh hoặc xuất hiện nhiều trong lô hàng, cần chuyển mẫu tới bộ phận kiểm định chuyên môn."
+            advice_md = (
+                f"- **Phân loại**: {phan_loai}\n"
+                f"- **Cách ly tạm thời**: {advice_cach_ly}\n"
+                f"- **Kiểm tra bổ sung**: {advice_kiem_tra}\n"
+                f"- **Điều chỉnh bảo quản**: {advice_bao_quan}\n"
+                f"- **Chuyển kiểm định khi cần**: {advice_kiem_dinh}"
+            )
+
+        return {
+            "unsupported_fruit": False,
+            "best": {
+                "class": disease_class,
+                "vn_name": vn_name,
+                "confidence": confidence,
+                "percentage": f"{confidence * 100:.2f}%",
+            },
+            "disease_info": disease_info,
+            "pathogen_info": pathogen_info,
+            "gradcam_image": gradcam_img,
+            "explanation": explanation,
+            "pathogen_analysis": pathogen_analysis,
+            "advice": advice_md,
+        }
+    except Exception as e:
+        print(f"[GeminiService] Lỗi diagnose_full_with_gemini: {e}", flush=True)
+        return None
+    finally:
+        for _im in (send_pil, orig_pil):
+            try:
+                _im.close()
+            except Exception:
+                pass

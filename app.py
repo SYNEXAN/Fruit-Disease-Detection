@@ -126,7 +126,7 @@ except ImportError:
 import gradio as gr
 
 from classes import FRUIT_CLASSES, FRUIT_VN_MAP, DISEASE_INFO
-from gemini_service import explain_diagnosis_with_gemini
+from gemini_service import explain_diagnosis_with_gemini, diagnose_full_with_gemini
 
 # ============================================================
 # High-Confidence Sample Images Selection
@@ -187,49 +187,78 @@ def cleanup_temp_memory():
 
 
 @spaces.GPU
+def _save_session_result_image(pil_img, prev_result_path=None):
+    """Lưu ảnh kết quả ra file tạm định danh riêng fdd_result_<uuid>.png cho phiên hiện tại."""
+    import tempfile
+    import uuid
+    if pil_img is None:
+        return None
+    out_path = os.path.join(tempfile.gettempdir(), f"fdd_result_{uuid.uuid4().hex}.png")
+    pil_img.save(out_path, format="PNG")
+    # Chỉ dọn file kết quả cũ của chính tab/phiên này (tuyệt đối không ảnh hưởng tab/người dùng khác)
+    if (
+        isinstance(prev_result_path, str)
+        and prev_result_path
+        and prev_result_path != out_path
+        and os.path.basename(prev_result_path).startswith("fdd_result_")
+    ):
+        try:
+            if os.path.isfile(prev_result_path):
+                os.remove(prev_result_path)
+        except Exception:
+            pass
+    return out_path
+
+
 def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
     """
     Handle inference request from Gradio interface.
-    Executes in 2 progressive stages:
-    - Stage 1 (~1.05s): Immediately yields Grad-CAM image, class, and confidence with status notice.
-    - Stage 2 (~2s): Deep Gemini analysis yields full pathogen & advice.
+    Quản lý state cô lập theo từng tab/session:
+    - orig_cache = {"orig": <ảnh gốc gần nhất>, "last_result": <ảnh kết quả fdd_result_*.png gần nhất>}
     """
-    # Xác định ảnh gốc hợp lệ: nếu input_img là đường dẫn thì lưu vào cache
-    if isinstance(input_img, str) and input_img:
-        actual_img = input_img
-        cached_orig = input_img
-    elif orig_cache:
-        actual_img = orig_cache
-        cached_orig = orig_cache
-    else:
-        actual_img = input_img
-        cached_orig = input_img
-
-    if actual_img is None:
-        yield None, "**Vui lòng chọn hoặc tải một ảnh trái cây lên để phân tích.**", None
-        return
+    state = orig_cache if isinstance(orig_cache, dict) else {"orig": orig_cache, "last_result": None, "last_md": None}
+    saved_orig = state.get("orig")
+    last_result = state.get("last_result")
+    last_md = state.get("last_md")
+    empty_state = {"orig": None, "last_result": None, "last_md": None}
 
     # Unpack dict if Gradio passes file metadata dict
-    if isinstance(actual_img, dict):
-        actual_img = actual_img.get("path") or actual_img.get("url")
-        if not actual_img:
-            yield None, "**Vui lòng chọn hoặc tải một ảnh trái cây hợp lệ.**", None
+    if isinstance(input_img, dict):
+        input_img = input_img.get("path") or input_img.get("url")
+
+    # TH1 & TH4: Chưa tải ảnh hoặc đã bấm X xóa ảnh -> KHÔNG phân tích lại ảnh cũ
+    if not input_img:
+        yield None, "**Vui lòng chọn hoặc tải một ảnh trái cây lên để phân tích.**", empty_state
+        return
+
+    # Kiểm tra input_img có phải ảnh kết quả từ lần phân tích trước không
+    is_prev_result = False
+    if isinstance(input_img, str):
+        base_name = os.path.basename(input_img)
+        if (last_result and input_img == last_result) or base_name.startswith("fdd_result_"):
+            is_prev_result = True
+
+    if is_prev_result:
+        # TH3: Bấm Phân tích lại trên cùng ảnh đang hiển thị -> trả ngay kết quả đã cache (100% nhất quán, 0 gọi lại API)
+        if last_result and last_md and os.path.isfile(last_result):
+            yield last_result, last_md, state
             return
-        cached_orig = actual_img
+        if saved_orig and (not isinstance(saved_orig, str) or os.path.isfile(saved_orig)):
+            actual_img = saved_orig
+            cached_orig = saved_orig
+        else:
+            # TH6: Mất state hoặc tải ngược file fdd_result_* lên -> không phân tích chồng
+            yield None, "**Vui lòng chọn hoặc tải lên ảnh trái cây gốc (không phải ảnh kết quả đã phân tích).**", empty_state
+            return
+    else:
+        # TH2 & TH5: Ảnh mới (Upload / Webcam / Clipboard / Ảnh mẫu) -> cập nhật ảnh gốc mới
+        actual_img = input_img
+        cached_orig = input_img
 
     cleanup_temp_memory()
     rss_in = get_process_rss_mb()
     if rss_in > 0:
         print(f"[App] Diagnosis start - Current RSS: {rss_in:.1f} MB", flush=True)
-
-    from inference import predict_image
-    result = predict_image(actual_img, conf_threshold=conf_threshold, generate_cam=True)
-
-    best = result["best"]
-    info = result["disease_info"]
-    pathogen = result.get("pathogen_info", {})
-    gradcam_img = result.get("gradcam_image")
-    comparison_img = create_side_by_side_comparison(cached_orig, gradcam_img)
 
     def _render_card(title: str, body_md: str, extra_class: str = "") -> str:
         cls = f"result-card {extra_class}".strip()
@@ -242,22 +271,88 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
             f'</div>'
         )
 
+    unsupported_fixed_md = _render_card(
+        "Loại Quả Không Được Hỗ Trợ:",
+        "- **Loại quả không được hỗ trợ.**\n- **Vui lòng chụp hoặc tải lên hình ảnh quả Xoài, Cam, Lựu.**",
+        extra_class="result-card-warning"
+    )
+
+    # ⚡ LUỒNG CHÍNH: Toàn bộ quy trình dùng Gemini (1 lần gọi duy nhất + Grad-CAM từ tọa độ)
+    full_gemini_res = diagnose_full_with_gemini(actual_img)
+    if full_gemini_res is not None:
+        gradcam_img = full_gemini_res.get("gradcam_image")
+        if full_gemini_res.get("unsupported_fruit"):
+            out_path = _save_session_result_image(gradcam_img, prev_result_path=last_result)
+            yield out_path, unsupported_fixed_md, {"orig": cached_orig, "last_result": out_path, "last_md": unsupported_fixed_md}
+            cleanup_temp_memory()
+            rss_out = get_process_rss_mb()
+            if rss_out > 0:
+                print(f"[App] Diagnosis finish (Full Gemini - Unsupported) - RSS: {rss_out:.1f} MB", flush=True)
+            return
+
+        best = full_gemini_res["best"]
+        comparison_img = create_side_by_side_comparison(cached_orig, gradcam_img)
+        out_path = _save_session_result_image(comparison_img, prev_result_path=last_result)
+        confidence_val = best.get("confidence", 0.0)
+        if confidence_val < conf_threshold:
+            threshold_pct = int(round(conf_threshold * 100)) if conf_threshold <= 1.0 else int(conf_threshold)
+            warning_body = f"""
+- **Tình trạng nhận diện**: **Chưa xác định rõ loại bệnh**
+
+**Khuyến nghị**:
+- Hình ảnh có thể bị mờ, thiếu sáng, góc chụp quá xa hoặc triệu chứng chưa rõ ràng.
+- Vui lòng chụp hoặc tải lại ảnh cận cảnh, lấy nét trực tiếp vào vết bệnh để hệ thống chẩn đoán chính xác.
+"""
+            warning_md = _render_card(
+                f"Chưa Đủ Độ Tin Cậy ({best.get('percentage', 'N/A')} < {threshold_pct}%):",
+                warning_body,
+                extra_class="result-card-warning"
+            )
+            yield out_path, warning_md, {"orig": cached_orig, "last_result": out_path, "last_md": warning_md}
+            cleanup_temp_memory()
+            return
+
+        explanation_text = full_gemini_res.get("explanation", "").strip()
+        pathogen_single_para = full_gemini_res.get("pathogen_analysis", "").strip()
+        advice_text = full_gemini_res.get("advice", "").strip()
+        pathogen_card_body = f"- {pathogen_single_para}" if pathogen_single_para else "- Không có tác nhân gây hại."
+
+        pred_body = f"""
+- **Tình trạng**: **{best.get('vn_name')}**
+- **Độ tin cậy**: <span class="conf-highlight">{best.get('percentage', 'N/A')}</span>
+- **Giải thích kết quả**: {explanation_text}
+"""
+        final_diagnosis_md = "\n\n".join([
+            _render_card("Kết Quả Dự Đoán:", pred_body),
+            _render_card("Tác Nhân Gây Bệnh:", pathogen_card_body),
+            _render_card("Đề xuất xử lý:", advice_text),
+        ])
+        yield out_path, final_diagnosis_md, {"orig": cached_orig, "last_result": out_path, "last_md": final_diagnosis_md}
+        cleanup_temp_memory()
+        rss_out = get_process_rss_mb()
+        if rss_out > 0:
+            print(f"[App] Diagnosis finish (Full Gemini) - RSS: {rss_out:.1f} MB", flush=True)
+        return
+
+    # Fallback khi thiếu API key hoặc mất kết nối Gemini -> dùng ConvNeXt-V2 gốc
+    from inference import predict_image
+    result = predict_image(actual_img, conf_threshold=conf_threshold, generate_cam=True)
+
+    best = result["best"]
+    info = result["disease_info"]
+    pathogen = result.get("pathogen_info", {})
+    gradcam_img = result.get("gradcam_image")
+    comparison_img = create_side_by_side_comparison(cached_orig, gradcam_img)
+
     # Kiểm tra nếu ảnh không thuộc 3 loại quả hỗ trợ (Xoài, Cam, Lựu)
     if result.get("unsupported_fruit"):
-        detected_name = result.get("detected_name") or "Đối tượng ngoài danh mục hỗ trợ"
-        unsupported_body = f"""
-- **Đối tượng nhận diện**: **{detected_name}** *(không nằm trong danh sách hỗ trợ)*
-- **Phạm vi chẩn đoán**: Hệ thống hiện chỉ hỗ trợ nhận diện và chẩn đoán bệnh trên 3 loại trái cây là **Xoài, Cam và Lựu**.
-- **Khuyến nghị**: Vui lòng chụp hoặc tải lên hình ảnh quả **Xoài, Cam hoặc Lựu** để hệ thống tiến hành phân tích chi tiết.
-"""
-        unsupported_md = _render_card(
-            "Loại Quả Chưa Được Hỗ Trợ:",
-            unsupported_body,
-            extra_class="result-card-warning"
-        )
-        yield gradcam_img, unsupported_md, cached_orig
+        out_path = _save_session_result_image(gradcam_img, prev_result_path=last_result)
+        yield out_path, unsupported_fixed_md, {"orig": cached_orig, "last_result": out_path}
         cleanup_temp_memory()
         return
+
+    out_path = _save_session_result_image(comparison_img, prev_result_path=last_result)
+    next_state = {"orig": cached_orig, "last_result": out_path}
 
     # Kiểm tra nếu độ tin cậy chưa đạt ngưỡng yêu cầu
     confidence_val = best.get("confidence", 0.0)
@@ -275,7 +370,7 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
             warning_body,
             extra_class="result-card-warning"
         )
-        yield comparison_img, warning_md, cached_orig
+        yield out_path, warning_md, next_state
         cleanup_temp_memory()
         return
 
@@ -303,7 +398,7 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
         _render_card("Tác Nhân Gây Bệnh:", "- *Đang tổng hợp thông tin tác nhân gây bệnh...*"),
         _render_card("Đề xuất xử lý:", "- *Đang xây dựng khuyến nghị xử lý và bảo quản...*"),
     ])
-    yield comparison_img, stage1_md, cached_orig
+    yield out_path, stage1_md, next_state
 
     # ⚡ GIAI ĐOẠN 2: Gọi Bác sĩ Nông sản (Gemini) để hoàn tất trọn vẹn cả 3 chức năng
     try:
@@ -335,7 +430,7 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
             _render_card("Tác Nhân Gây Bệnh:", pathogen_card_body),
             _render_card("Đề xuất xử lý:", advice_text),
         ])
-        yield comparison_img, final_diagnosis_md, cached_orig
+        yield out_path, final_diagnosis_md, next_state
 
     except Exception as e:
         print(f"[App] Lỗi phân tích Gemini: {e}")
@@ -352,7 +447,7 @@ def run_diagnosis(input_img, orig_cache=None, conf_threshold=0.50):
             _render_card("Tác Nhân Gây Bệnh:", initial_pathogen_md),
             _render_card("Đề xuất xử lý:", fallback_advice_body),
         ])
-        yield comparison_img, fallback_md, cached_orig
+        yield out_path, fallback_md, next_state
     finally:
         del gradcam_img, comparison_img, result
         cleanup_temp_memory()
@@ -907,7 +1002,7 @@ with gr.Blocks(title="Hệ thống nhận diện và chẩn đoán bệnh cây �
     with gr.Tabs(overflow_behavior="wrap"):
         # Tab 1: Image & Camera Diagnosis (2 cột trên Desktop, 1 cột dọc trên Mobile)
         with gr.TabItem("Nhận diện", id="tab_detect"):
-            orig_state = gr.State(value=None)
+            orig_state = gr.State(value={"orig": None, "last_result": None, "last_md": None})
             with gr.Row(equal_height=False, elem_id="detect-main-row"):
                 # CỘT TRÁI: Khung ảnh, nút Phân tích, danh sách Ảnh mẫu
                 with gr.Column(scale=11, min_width=0, elem_id="detect-left-col"):
@@ -965,6 +1060,11 @@ with gr.Blocks(title="Hệ thống nhận diện và chẩn đoán bệnh cây �
                         '</div>',
                         elem_classes=["diagnosis-container"]
                     )
+
+            img_input.clear(
+                fn=lambda: {"orig": None, "last_result": None, "last_md": None},
+                outputs=[orig_state]
+            )
 
             btn_predict.click(
                 fn=run_diagnosis,

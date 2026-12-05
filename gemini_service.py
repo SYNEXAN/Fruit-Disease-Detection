@@ -28,11 +28,12 @@ if _ENV_PATH.is_file():
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
-# Cặp mô hình: Chính là 3.5-flash-lite siêu nhanh theo khuyến nghị chính thức của Google API
+# Chuỗi mô hình ưu tiên: 3.5-flash-lite (chính, quota cao) -> 3.1-flash-lite (fallback 1) -> 3.5-flash (fallback 2)
 PRIMARY_MODEL = "gemini-3.5-flash-lite"
-FALLBACK_MODEL = "gemini-3.5-flash"
+FALLBACK_MODEL = "gemini-3.1-flash-lite"
 PREFERRED_GEMINI_MODELS = [
     "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
     "gemini-3.5-flash"
 ]
 
@@ -89,16 +90,22 @@ def classify_fruit_species_with_gemini(
             "Output ONLY that single line, nothing else."
         )
 
-        # Ưu tiên gemini-3.5-flash tắt thinking (~1.5s, ổn định 100%), dự phòng flash-lite
+        # Chuỗi ưu tiên: 3.5-flash-lite (MINIMAL thinking) -> 3.1-flash-lite (MINIMAL) -> 3.5-flash (thinking_budget=0)
         species_attempts = [
+            ("gemini-3.5-flash-lite", types.GenerateContentConfig(
+                max_output_tokens=32,
+                temperature=0.0,
+                thinking_config=types.ThinkingConfig(thinking_level="MINIMAL")
+            )),
+            ("gemini-3.1-flash-lite", types.GenerateContentConfig(
+                max_output_tokens=32,
+                temperature=0.0,
+                thinking_config=types.ThinkingConfig(thinking_level="MINIMAL")
+            )),
             ("gemini-3.5-flash", types.GenerateContentConfig(
                 max_output_tokens=32,
                 temperature=0.0,
                 thinking_config=types.ThinkingConfig(thinking_budget=0)
-            )),
-            ("gemini-3.5-flash-lite", types.GenerateContentConfig(
-                max_output_tokens=64,
-                temperature=0.0
             )),
         ]
 
@@ -268,16 +275,22 @@ CÁC NGUYÊN TẮC BẮT BUỘC:
         client = _get_client(active_key)
         contents = [pil_img, prompt_text] if pil_img is not None else [prompt_text]
 
-        # Tắt thinking (thinking_budget=0) trên gemini-3.5-flash để phản hồi nhanh ~1.5-2s, dự phòng flash-lite
+        # Chuỗi ưu tiên: 3.5-flash-lite (MINIMAL thinking) -> 3.1-flash-lite (MINIMAL) -> 3.5-flash (thinking_budget=0)
         explain_attempts = [
+            ("gemini-3.5-flash-lite", types.GenerateContentConfig(
+                max_output_tokens=700,
+                temperature=0.2,
+                thinking_config=types.ThinkingConfig(thinking_level="MINIMAL")
+            )),
+            ("gemini-3.1-flash-lite", types.GenerateContentConfig(
+                max_output_tokens=700,
+                temperature=0.2,
+                thinking_config=types.ThinkingConfig(thinking_level="MINIMAL")
+            )),
             ("gemini-3.5-flash", types.GenerateContentConfig(
                 max_output_tokens=700,
                 temperature=0.2,
                 thinking_config=types.ThinkingConfig(thinking_budget=0)
-            )),
-            ("gemini-3.5-flash-lite", types.GenerateContentConfig(
-                max_output_tokens=700,
-                temperature=0.2
             )),
         ]
 

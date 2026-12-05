@@ -1037,6 +1037,122 @@ def _start_anti_sleep_thread():
     threading.Thread(target=_loop, daemon=True, name="AntiSleepKeepAliveThread").start()
 
 
+CLIENT_UPLOAD_COMPRESS_HEAD = """
+<script>
+(function () {
+    if (window.__fddUploadCompressPatched || typeof window.fetch !== "function") return;
+    window.__fddUploadCompressPatched = true;
+
+    const MAX_DIM = 800;
+    const JPEG_QUALITY = 0.82;
+    const MIN_BYTES_TO_COMPRESS = 120 * 1024;
+    const origFetch = window.fetch.bind(window);
+
+    function toJpegName(name) {
+        const base = (name && typeof name === "string") ? name : "image.jpg";
+        return /\\.[a-z0-9]+$/i.test(base) ? base.replace(/\\.[a-z0-9]+$/i, ".jpg") : base + ".jpg";
+    }
+
+    async function decodeImage(blob) {
+        if (typeof createImageBitmap === "function") {
+            try {
+                const bmp = await createImageBitmap(blob);
+                return { source: bmp, width: bmp.width, height: bmp.height, cleanup: () => bmp.close && bmp.close() };
+            } catch (_) {
+                // fallback to HTMLImageElement below
+            }
+        }
+        return await new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => resolve({
+                source: img,
+                width: img.naturalWidth || img.width,
+                height: img.naturalHeight || img.height,
+                cleanup: () => URL.revokeObjectURL(url)
+            });
+            img.onerror = (err) => {
+                URL.revokeObjectURL(url);
+                reject(err);
+            };
+            img.src = url;
+        });
+    }
+
+    async function compressImageFile(file) {
+        try {
+            if (!(file instanceof Blob)) return file;
+            const mime = (file.type || "").toLowerCase();
+            if (!mime.startsWith("image/") || mime === "image/svg+xml" || mime === "image/gif") return file;
+            if (file.size <= MIN_BYTES_TO_COMPRESS) return file;
+
+            const decoded = await decodeImage(file);
+            try {
+                const w = decoded.width;
+                const h = decoded.height;
+                if (!w || !h) return file;
+
+                const scale = Math.min(1, MAX_DIM / Math.max(w, h));
+                const tw = Math.max(1, Math.round(w * scale));
+                const th = Math.max(1, Math.round(h * scale));
+
+                const canvas = document.createElement("canvas");
+                canvas.width = tw;
+                canvas.height = th;
+                const ctx = canvas.getContext("2d");
+                if (!ctx) return file;
+
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(0, 0, tw, th);
+                ctx.drawImage(decoded.source, 0, 0, tw, th);
+
+                const jpegBlob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", JPEG_QUALITY));
+                canvas.width = 0;
+                canvas.height = 0;
+
+                if (!jpegBlob || jpegBlob.size >= file.size) return file;
+                return new File([jpegBlob], toJpegName(file.name), {
+                    type: "image/jpeg",
+                    lastModified: Date.now()
+                });
+            } finally {
+                try { decoded.cleanup(); } catch (_) {}
+            }
+        } catch (_) {
+            return file;
+        }
+    }
+
+    window.fetch = async function (input, init) {
+        try {
+            const url = typeof input === "string" ? input : (input && input.url ? input.url : "");
+            const method = (init && init.method ? String(init.method) : "GET").toUpperCase();
+            if (method === "POST" && url.includes("/upload") && init && init.body instanceof FormData) {
+                const newForm = new FormData();
+                let changed = false;
+                for (const [key, val] of init.body.entries()) {
+                    if (val instanceof Blob) {
+                        const processed = await compressImageFile(val);
+                        if (processed !== val) changed = true;
+                        newForm.append(key, processed, processed.name || val.name || "image.jpg");
+                    } else {
+                        newForm.append(key, val);
+                    }
+                }
+                if (changed) {
+                    return origFetch(input, Object.assign({}, init, { body: newForm }));
+                }
+            }
+        } catch (_) {
+            // Fallback to original request if anything unexpected happens
+        }
+        return origFetch(input, init);
+    };
+})();
+</script>
+"""
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
     print(f"[App] Pre-warming model and memory...", flush=True)
@@ -1060,5 +1176,6 @@ if __name__ == "__main__":
         server_port=port,
         share=False,
         theme=gr.themes.Soft(primary_hue="emerald"),
-        css=CUSTOM_CSS
+        css=CUSTOM_CSS,
+        head=CLIENT_UPLOAD_COMPRESS_HEAD,
     )

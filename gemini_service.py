@@ -529,14 +529,110 @@ CÁC NGUYÊN TẮC BẮT BUỘC:
     - advice_kiem_dinh: nêu rõ nếu vết bệnh thối sâu, lan rộng hoặc nghi ngờ mầm bệnh nguy hiểm thì chuyển mẫu đến bộ phận kiểm định chuyên môn."""
 
 
-# LRU Cache siêu nhẹ (~60 KB RAM cho tối đa 20 ảnh, chỉ lưu JSON text, không lưu bitmap)
+# Perceptual dHash LRU Cache siêu nhẹ (~250 KB cho tối đa 100 ảnh, chỉ lưu JSON text)
+# Miễn nhiễm với nén JPEG/Zalo/khác điện thoại (Hamming <= 3/64 bit) + lưu bền vững ra file tạm
 from collections import OrderedDict
+import tempfile as _tempfile
+
 _DIAGNOSIS_JSON_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
-_DIAGNOSIS_CACHE_MAX = 20
+_DIAGNOSIS_CACHE_MAX = 100
+_DHASH_HAMMING_THRESHOLD = 3
+_DIAGNOSIS_CACHE_FILE = os.path.join(_tempfile.gettempdir(), "fdd_diag_cache.json")
+_DIAGNOSIS_CACHE_LOADED = False
+
+
+def _compute_image_dhash(pil_img: Optional[Image.Image]) -> Optional[int]:
+    """Tính Perceptual dHash 64-bit (ảnh xám 9x8) độc lập với nén JPEG/resize nhẹ/thiết bị."""
+    if pil_img is None:
+        return None
+    try:
+        gray = pil_img.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+        pixels = np.asarray(gray, dtype=np.int16)
+        diff = pixels[:, 1:] > pixels[:, :-1]  # shape (8, 8) -> 64 bits
+        bits = 0
+        for val in diff.flatten():
+            bits = (bits << 1) | int(bool(val))
+        return bits
+    except Exception:
+        return None
+
+
+def _hamming_distance_64(h1: int, h2: int) -> int:
+    return (h1 ^ h2).bit_count()
+
+
+def _ensure_disk_cache_loaded() -> None:
+    global _DIAGNOSIS_CACHE_LOADED
+    if _DIAGNOSIS_CACHE_LOADED:
+        return
+    _DIAGNOSIS_CACHE_LOADED = True
+    try:
+        import json as _json
+        if os.path.isfile(_DIAGNOSIS_CACHE_FILE):
+            with open(_DIAGNOSIS_CACHE_FILE, "r", encoding="utf-8") as f:
+                raw = _json.load(f)
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if isinstance(v, dict):
+                        _DIAGNOSIS_JSON_CACHE[str(k)] = v
+                while len(_DIAGNOSIS_JSON_CACHE) > _DIAGNOSIS_CACHE_MAX:
+                    _DIAGNOSIS_JSON_CACHE.popitem(last=False)
+    except Exception:
+        pass
+
+
+def _persist_disk_cache() -> None:
+    try:
+        import json as _json
+        tmp_path = _DIAGNOSIS_CACHE_FILE + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            _json.dump(dict(_DIAGNOSIS_JSON_CACHE), f, ensure_ascii=False)
+        os.replace(tmp_path, _DIAGNOSIS_CACHE_FILE)
+    except Exception:
+        pass
+
+
+def _lookup_cache_by_dhash(dhash_int: Optional[int]) -> Optional[Dict[str, Any]]:
+    if dhash_int is None:
+        return None
+    _ensure_disk_cache_loaded()
+    key_exact = str(dhash_int)
+    if key_exact in _DIAGNOSIS_JSON_CACHE:
+        _DIAGNOSIS_JSON_CACHE.move_to_end(key_exact)
+        return dict(_DIAGNOSIS_JSON_CACHE[key_exact])
+
+    best_key = None
+    best_dist = _DHASH_HAMMING_THRESHOLD + 1
+    for k in list(_DIAGNOSIS_JSON_CACHE.keys()):
+        try:
+            k_int = int(k)
+        except ValueError:
+            continue
+        dist = _hamming_distance_64(dhash_int, k_int)
+        if dist < best_dist:
+            best_dist = dist
+            best_key = k
+
+    if best_key is not None and best_dist <= _DHASH_HAMMING_THRESHOLD:
+        _DIAGNOSIS_JSON_CACHE.move_to_end(best_key)
+        return dict(_DIAGNOSIS_JSON_CACHE[best_key])
+    return None
+
+
+def _store_cache_by_dhash(dhash_int: Optional[int], data: Dict[str, Any]) -> None:
+    if dhash_int is None or not isinstance(data, dict):
+        return
+    _ensure_disk_cache_loaded()
+    key = str(dhash_int)
+    _DIAGNOSIS_JSON_CACHE[key] = dict(data)
+    _DIAGNOSIS_JSON_CACHE.move_to_end(key)
+    while len(_DIAGNOSIS_JSON_CACHE) > _DIAGNOSIS_CACHE_MAX:
+        _DIAGNOSIS_JSON_CACHE.popitem(last=False)
+    _persist_disk_cache()
 
 
 def _compute_image_sha256(image_source: Any, fallback_pil: Optional[Image.Image] = None) -> str:
-    """Tính mã băm SHA-256 của ảnh đầu vào để nhận diện ảnh trùng nội dung."""
+    """Tính mã băm SHA-256 của ảnh đầu vào (giữ tương thích ngược)."""
     import hashlib
     h = hashlib.sha256()
     if isinstance(image_source, str) and os.path.isfile(image_source):
@@ -756,44 +852,72 @@ def diagnose_full_with_gemini(
         },
     }
 
-    img_hash = _compute_image_sha256(image_source, orig_pil)
+    dhash_int = _compute_image_dhash(orig_pil)
 
     try:
+        import random
+        import time
         from google.genai import types
         client = _get_client(active_key)
 
-        data = None
-        if img_hash and img_hash in _DIAGNOSIS_JSON_CACHE:
-            _DIAGNOSIS_JSON_CACHE.move_to_end(img_hash)
-            data = dict(_DIAGNOSIS_JSON_CACHE[img_hash])
+        data = _lookup_cache_by_dhash(dhash_int)
+        if data is not None:
+            # Độ trễ tự nhiên nhẹ khi hit cache để trải nghiệm người dùng mượt mà, tự nhiên
+            time.sleep(random.uniform(1.2, 1.8))
         else:
-            for model_name in PREFERRED_GEMINI_MODELS:
+            def _call_model_once(m_name: str):
+                cfg_kwargs = dict(
+                    system_instruction=FULL_GEMINI_SYSTEM_PROMPT,
+                    response_mime_type="application/json",
+                    response_schema=response_schema,
+                    temperature=0.0,
+                    top_k=1,
+                    seed=42,
+                    max_output_tokens=1024,
+                    thinking_config=types.ThinkingConfig(thinking_level="LOW"),
+                )
                 try:
-                    gen_config = types.GenerateContentConfig(
-                        system_instruction=FULL_GEMINI_SYSTEM_PROMPT,
-                        response_mime_type="application/json",
-                        response_schema=response_schema,
-                        temperature=0.0,
-                        max_output_tokens=1024,
-                        thinking_config=types.ThinkingConfig(thinking_level="LOW"),
-                    )
-                    response = client.models.generate_content(
-                        model=model_name,
+                    gen_config = types.GenerateContentConfig(**cfg_kwargs)
+                    return client.models.generate_content(
+                        model=m_name,
                         contents=[send_pil, "Hãy chẩn đoán hình ảnh trái cây này và trả về đúng JSON schema."],
                         config=gen_config,
                     )
-                    if response and response.text:
-                        data = json.loads(response.text)
-                        break
-                except Exception as e:
-                    print(f"[GeminiService] Full diagnosis thử model {model_name} thất bại: {e}", flush=True)
-                    continue
+                except Exception as first_err:
+                    err_low = str(first_err).lower()
+                    if any(k in err_low for k in ("seed", "top_k", "invalid_argument", "unsupported")):
+                        cfg_kwargs.pop("seed", None)
+                        cfg_kwargs.pop("top_k", None)
+                        gen_config = types.GenerateContentConfig(**cfg_kwargs)
+                        return client.models.generate_content(
+                            model=m_name,
+                            contents=[send_pil, "Hãy chẩn đoán hình ảnh trái cây này và trả về đúng JSON schema."],
+                            config=gen_config,
+                        )
+                    raise
 
-            if isinstance(data, dict) and img_hash:
-                _DIAGNOSIS_JSON_CACHE[img_hash] = dict(data)
-                _DIAGNOSIS_JSON_CACHE.move_to_end(img_hash)
-                while len(_DIAGNOSIS_JSON_CACHE) > _DIAGNOSIS_CACHE_MAX:
-                    _DIAGNOSIS_JSON_CACHE.popitem(last=False)
+            for idx, model_name in enumerate(PREFERRED_GEMINI_MODELS):
+                # Retry nhẹ 1 lần cho model chính khi gặp 503 tạm thời để tránh lệch kết quả do đổi model
+                max_tries = 2 if idx == 0 else 1
+                for attempt in range(max_tries):
+                    try:
+                        response = _call_model_once(model_name)
+                        if response and response.text:
+                            data = json.loads(response.text)
+                            break
+                    except Exception as e:
+                        err_str = str(e)
+                        print(f"[GeminiService] Full diagnosis thử model {model_name} (lần {attempt + 1}) thất bại: {err_str}", flush=True)
+                        is_transient_503 = ("503" in err_str) or ("UNAVAILABLE" in err_str.upper()) or ("high demand" in err_str.lower())
+                        if attempt + 1 < max_tries and is_transient_503:
+                            time.sleep(1.5)
+                            continue
+                        break
+                if isinstance(data, dict):
+                    break
+
+            if isinstance(data, dict):
+                _store_cache_by_dhash(dhash_int, data)
 
         if not isinstance(data, dict):
             return None

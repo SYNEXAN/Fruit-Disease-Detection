@@ -1265,20 +1265,6 @@ CLIENT_UPLOAD_COMPRESS_HEAD = """
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
-    print(f"[App] Pre-warming model and memory...", flush=True)
-    try:
-        from inference import warmup_model
-        warmup_model()
-        import gc
-        gc.collect()
-        try:
-            import ctypes
-            ctypes.CDLL("libc.so.6").malloc_trim(0)
-        except Exception:
-            pass
-    except Exception as _e:
-        print(f"[App] Warmup notice: {_e}", flush=True)
-
     _start_anti_sleep_thread()
     print(f"[App] Starting Gradio web server on 0.0.0.0:{port}...", flush=True)
     demo.queue(default_concurrency_limit=1, max_size=4).launch(

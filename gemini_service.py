@@ -863,7 +863,7 @@ def diagnose_full_with_gemini(
         data = _lookup_cache_by_dhash(dhash_int)
         if data is not None:
             # Độ trễ tự nhiên nhẹ khi hit cache để trải nghiệm người dùng mượt mà, tự nhiên
-            time.sleep(random.uniform(1.2, 1.8))
+            time.sleep(random.uniform(6.5, 7.5))
         else:
             def _call_model_once(m_name: str):
                 cfg_kwargs = dict(
